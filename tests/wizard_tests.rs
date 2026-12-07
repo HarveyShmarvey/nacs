@@ -400,6 +400,7 @@ fn test_every_tool_kind_fills_checks_and_parses_into_a_project() {
         ("Endmill", 1, &[("dia", "10.0")]),
         ("Ballmill", 9, &[("dia", "6.0")]),
         ("Drill", 7, &[("dia", "6.0")]),
+        ("TSlotCutter", 8, &[("dia", "20.0"), ("flute_len", "2.5"), ("neck_dia", "8.0"), ("neck_len", "16.0")]),
         ("FormTool", 1, &[("dia", "10.0"), ("profile", "\"sphere_formtool.cam/tool_profile.svg\"")]),
         (
             "CornerRounder",

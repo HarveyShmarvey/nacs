@@ -681,6 +681,13 @@ fn validate_end_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -> 
 
 /// A `Clear`: which features it may empty, with what strategy, pattern and stepdown.
 fn validate_clear_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -> Result<(), String> {
+    if tool.name == "TSlotCutter" {
+        return Err(format!(
+            "Clear operation feature '{}' is cut by T{}, a TSlotCutter — a disc on a neck cuts with its rim and cannot come down into stock; it traces a wall with `run Side(...)`",
+            op.feature_name, op.tool_num
+        ));
+    }
+    check_overhead(p, op)?;
     match feature {
         Feature::ProfilePocket { points, .. } => {
             if points.len() < 3 {
@@ -855,6 +862,21 @@ fn validate_clear_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -
     Ok(())
 }
 
+/// A tool tracing a wall that stands under another boss must pass clear of
+/// it: every kind alike, read off the tool's outline.
+fn check_overhead(p: &Part, op: &Operation) -> Result<(), String> {
+    let Some((over, tip, z, r, room)) = derive_overhead_foul(p, op) else { return Ok(()) };
+    let why = if room <= 0.0 {
+        format!("the tool's axis runs under '{over}': the cutter is too small to reach this wall from outside it")
+    } else {
+        format!("'{over}' stands {room:.3}mm from the tool's axis")
+    };
+    Err(format!(
+        "{} operation feature '{}' stands under '{over}': with the tip at z={tip:.3}, T{}'s body is r {r:.3}mm at z={z:.3}, and {why}. A wall under an overhang takes a cutter that is no taller than the wall and whose neck clears the overhang up to its top — a TSlotCutter",
+        op.op_type.verb(), op.feature_name, op.tool_num
+    ))
+}
+
 /// A `Copy` with a ball on a profile: the rounds along its bevels' ends.
 fn validate_bevel_end_copy(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -> Result<(), String> {
     let name = &op.feature_name;
@@ -905,6 +927,20 @@ fn validate_wall_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) ->
             op.feature_name, op.tool_num
         ));
     }
+    // A disc on a neck traces a boss's wall and nothing else yet.
+    if tool.name == "TSlotCutter" && !(op.op_type == OpType::Side && matches!(feature, Feature::ProfileBoss { .. })) {
+        return Err(format!(
+            "{verb} operation feature '{}' is cut by T{}, a TSlotCutter — a disc on a neck cuts with its rim, and what is built for it is `run Side(...)` on a ProfileBoss, the wall under an overhang",
+            op.feature_name, op.tool_num
+        ));
+    }
+    if tool.name == "TSlotCutter" && op.comp == CompMode::Control && derive_wall_levels(p, op).len() > 1 {
+        return Err(format!(
+            "Side operation feature '{}' with T{}: the disc is thinner than the wall is high and cuts it in levels, which takes engine comp — drop comp=control",
+            op.feature_name, op.tool_num
+        ));
+    }
+    check_overhead(p, op)?;
     // A ball on a rounded, bevelled boss loop copies the rounds along the
     // bevel's ends (ROADMAP item 9). The loop is a wall to every other
     // tool, so this is asked before the contact check below.

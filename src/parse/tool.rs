@@ -70,15 +70,18 @@ pub struct Tool {
     /// name. A neck is above the cutting top and removes nothing — the same
     /// reasoning that already keeps a narrow `shank_dia` out of the fence.
     ///
-    /// **The overlap with catalog language is real, and the model absorbs it.**
-    /// A shelf calls a T-slot cutter, a Woodruff cutter and a long-reach endmill
-    /// all "necked", and the first two genuinely cut undercuts. Declaring one as
-    /// a rod plus a neck is nevertheless *honest*, because a declared
-    /// `flute_len` already truncates the stamp at the cutting top and derives
-    /// `upward_closed = false` (slice 2, fork 5A) — a disc on a neck is exactly
-    /// what that models. The tools this cannot describe reject elsewhere and by
-    /// name: a lollipop's ball would need flutes ending inside the ball, and a
-    /// dovetail's cutting cone must be drawn, where the fence is waiting.
+    /// **A shelf calls a T-slot cutter, a Woodruff cutter and a long-reach
+    /// endmill all "necked".** Their outlines are one class, a short flute
+    /// under a neck, and the stamp is right for all of them: a declared
+    /// `flute_len` truncates it at the cutting top. What the outline cannot
+    /// say is where the teeth are. A long-reach endmill cuts on its end and
+    /// may plunge; a disc cuts on its rim only. That is the kind word's to
+    /// say (`derive_tool_cuts`): the reach tool is an `Endmill`, the disc a
+    /// `TSlotCutter`. Whether either fits under standing material is the
+    /// outline's to answer, for every kind alike (`derive_overhead`). The
+    /// tools the fields cannot describe reject by name: a lollipop's ball
+    /// would need flutes ending inside the ball, and a dovetail's cutting
+    /// cone must be drawn, where the fence is waiting.
     pub neck_dia: Option<f64>,
     /// The relieved section's length, mm above the flute top.
     pub neck_len: Option<f64>,
@@ -1146,6 +1149,13 @@ pub(super) fn check_body(tool: &Tool, lineno: usize) -> Result<(), String> {
         if let Some(v) = v {
             if v <= 0.0 {
                 return Err(at(format!("{name} ({v:.3}mm) must be positive")));
+            }
+        }
+    }
+    if tool.name == "TSlotCutter" {
+        for (name, v) in [("flute_len", tool.flute_len), ("neck_dia", tool.neck_dia), ("neck_len", tool.neck_len)] {
+            if v.is_none() {
+                return Err(at(format!("is a TSlotCutter and declares no {name} — a disc on a neck is its diameter, its thickness (flute_len), and the neck's diameter and length")));
             }
         }
     }

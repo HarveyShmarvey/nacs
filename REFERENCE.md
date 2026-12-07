@@ -25,6 +25,11 @@ A project is a directory holding `main.part` (and, optionally, `geometry.part`).
 - **Endmill** — `dia`, `flute_len`?, `shank_dia`?, `neck_dia`?, `neck_len`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
 - **Ballmill** — `dia`, `flute_len`?, `shank_dia`?, `neck_dia`?, `neck_len`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
 - **Drill** — `dia`, `flute_len`?, `shank_dia`?, `neck_dia`?, `neck_len`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
+- **TSlotCutter** — `dia`, `flute_len`, `neck_dia`, `neck_len`, `shank_dia`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
+  - `dia`: the disc's diameter
+  - `flute_len`: the disc's thickness
+  - `neck_dia`: the diameter of the neck above the disc
+  - `neck_len`: the neck's length, from the disc's top to the shank
 - **FormTool** — `dia`, `profile`, `cut_bottom`?, `cut_top`?, `source`?, `flute_len`?, `shank_dia`?, `neck_dia`?, `neck_len`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
 - **CornerRounder** — `radius`, `effective_dia`, `gauge_z`, `dia`, `pilot`, `radius_error`?, `trail_wall`?, `trail_face`?, `source`?, `flute_len`?, `shank_dia`?, `neck_dia`?, `neck_len`?, `stickout`?, `flute_count`?, `holder`?, `holder_nose_dia`?, `holder_nose_len`?, `holder_body_dia`?, `coolant`?
   - `radius`: the arc's radius, as sold

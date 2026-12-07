@@ -3469,6 +3469,7 @@ fn test_gcode_safety_lint() {
         ("chamfer_deep.cam/main.part", None),
         ("round_bevel.cam/main.part", None),
         ("bevel_ends.cam/main.part", None),
+        ("t_slot.cam/main.part", None),
         // K3's acceptance fixture: the derived S word must satisfy the same
         // spindle-before-feed ordering as any declared one.
         ("floor_derive.cam/main.part", None),
@@ -5922,6 +5923,60 @@ fn test_a_ball_copies_the_rounds_along_a_bevels_ends() {
     assert!(err.contains("below the feature's base"), "{err}");
     let err = with("stepover=0.4)", "stepover=0.4, scallop=0.01)").unwrap_err();
     assert!(err.contains("not both"), "{err}");
+}
+
+/// A groove under a head (`t_slot.cam`): the neck is a boss whose top is
+/// under the head, and a TSlotCutter traces its wall in levels, the first
+/// with the disc against the head's underside. Any tool whose body would
+/// meet the head is refused, whatever its kind; a disc is refused the work
+/// of an end.
+#[test]
+fn test_a_t_slot_cutter_traces_a_wall_under_a_head() {
+    let main_src = fs::read_to_string("t_slot.cam/main.part").expect("failed to read main.part");
+    let part = parse::parse(&main_src).expect("failed to parse fixture");
+    parse::validate(&part).expect("fixture must validate");
+    let generated = gcode::program(&part).expect("failed to generate program");
+    let golden = fs::read_to_string("tests/t_slot.golden.gcode").expect("failed to read golden");
+    assert_eq!(generated.trim(), golden.trim(), "t_slot.cam diverged from its golden");
+
+    // A 2.5 disc in a 4 high groove: the top of the disc at the head's
+    // underside (z=-12) first, then the tip on the groove's floor.
+    let neck = generated.split("(level 1 of 2").nth(1).expect("the groove is cut in levels");
+    assert!(neck.contains("G01 Z-14.500 F300.000") && neck.contains("(level 2 of 2: the disc's tip at z=-16.000)") && neck.contains("G01 Z-16.000 F300.000"), "{neck}");
+    // The axis rides a disc's radius off the neck's wall, 6 outside the head.
+    assert!(neck.contains("G01 X66.000 Y36.000"), "{neck}");
+    assert!(nacs::stock::move_declines(&part, &gcode::program_with_moves(&part).unwrap().1).is_empty(), "the stock model reads the disc's cut");
+
+    let with = |from: &str, to: &str| {
+        assert!(main_src.contains(from), "{from}");
+        parse::parse(&main_src.replace(from, to)).and_then(|p| parse::validate(&p).map(|_| p)).and_then(|p| gcode::program(&p))
+    };
+    let disc = "TSlotCutter(dia=20.0, flute_len=2.5, neck_dia=8.0, neck_len=16.0, shank_dia=10.0)";
+    // What the outline decides, for every kind: a plain endmill, a neck too
+    // fat for the room at the head's corner (4.34), a neck that ends inside
+    // the head, a disc thicker than the groove, a cutter whose axis would
+    // run under the head.
+    for (tool, says) in [
+        ("Endmill(dia=20.0)", "body is r 10.000mm at z=-12.000"),
+        ("TSlotCutter(dia=20.0, flute_len=2.5, neck_dia=9.0, neck_len=16.0, shank_dia=10.0)", "'Head' stands 4.339mm from the tool's axis"),
+        ("TSlotCutter(dia=20.0, flute_len=2.5, neck_dia=8.0, neck_len=12.0, shank_dia=10.0)", "body is r 5.000mm at z=-1.500"),
+        ("TSlotCutter(dia=20.0, flute_len=4.5, neck_dia=8.0, neck_len=16.0, shank_dia=10.0)", "body is r 10.000mm at z=-12.000"),
+        ("TSlotCutter(dia=7.0, flute_len=2.5, neck_dia=3.0, neck_len=16.0)", "the tool's axis runs under 'Head'"),
+    ] {
+        let err = with(disc, tool).unwrap_err();
+        assert!(err.contains("stands under 'Head'") && err.contains(says), "{tool}: {err}");
+    }
+    // The same outline as an Endmill fits as well: the kind does not decide
+    // the fit, only what else the tool may do.
+    with(disc, "Endmill(dia=20.0, flute_len=4.0, neck_dia=8.0, neck_len=16.0, shank_dia=10.0)").expect("an endmill of that outline goes under the head too");
+    let err = with("run Side(tool=T8, surface=Neck)", "run Clear(tool=T8, profile=Neck, stepover=3.0)").unwrap_err();
+    assert!(err.contains("cannot come down into stock"), "{err}");
+    let err = with("run Side(tool=T8, surface=Neck)", "feature Top Plane(z=0)\nrun End(tool=T8, surface=Top, stepover=3.0)").unwrap_err();
+    assert!(err.contains("has no flat end"), "{err}");
+    let err = with("run Side(tool=T8, surface=Neck)", "run Clear(tool=T6, profile=Neck, stepover=3.0)").unwrap_err();
+    assert!(err.contains("stands under 'Head'"), "{err}");
+    let err = with(", neck_len=16.0", "").unwrap_err();
+    assert!(err.contains("declares no neck_len"), "{err}");
 }
 
 #[test]

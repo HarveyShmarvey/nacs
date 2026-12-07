@@ -411,3 +411,23 @@ fn test_the_schedule_copies_the_rounds_along_a_bevels_ends_with_a_ball_that_fits
 fn fs_fixture() -> String {
     std::fs::read_to_string("bevel_ends.cam/main.part").expect("failed to read main.part")
 }
+
+/// A boss under another's overhang (ROADMAP item 9): the schedule gives its
+/// wall to the largest TSlotCutter that fits under, never to an endmill,
+/// and says what it waits for when none does.
+#[test]
+fn test_the_schedule_gives_a_wall_under_a_head_to_a_t_slot_cutter_that_fits() {
+    let src = std::fs::read_to_string("t_slot.cam/main.part").expect("failed to read main.part").replace("run ", "# run ");
+    let disc = "tool T8 TSlotCutter(dia=20.0, flute_len=2.5, neck_dia=8.0, neck_len=16.0, shank_dia=10.0)\n";
+    assert!(src.contains(disc));
+    let fat = "tool T9 TSlotCutter(dia=24.0, flute_len=2.5, neck_dia=18.0, neck_len=16.0)\n";
+    let (_, s) = schedule_of(&src.replace(disc, &format!("{disc}{fat}")));
+    let text = s.lines.join("\n");
+    assert!(text.contains("run Side(tool=T8, surface=Neck)"), "T9 is larger, and its neck does not clear the head: {text}");
+    assert!(!text.contains("profile=Neck") && !text.contains("tool=T6, surface=Neck"), "no endmill goes under the head: {text}");
+    assert!(text.contains("run Side(tool=T6, surface=Head)") && !text.contains("tool=T8, surface=Head") && !text.contains("tool=T8, profile"), "the disc clears and plunges nothing: {text}");
+    let (_, s) = schedule_of(&src.replace(disc, fat));
+    assert!(s.notes.iter().any(|n| n.contains("Neck stands under Head and waits for a TSlotCutter that fits: T9's body is r 9")), "{:?}", s.notes);
+    let (_, s) = schedule_of(&src.replace(disc, ""));
+    assert!(s.notes.iter().any(|n| n.contains("Neck stands under Head and waits for a TSlotCutter: none is declared")), "{:?}", s.notes);
+}

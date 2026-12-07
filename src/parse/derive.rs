@@ -429,7 +429,7 @@ impl Cut {
 /// Derived, never declared: the records present decide first, as they do in
 /// `Silhouette::of`, and the kind word decides between the rods. A `Drill`
 /// is a form tool — its diameter is the wall and its ground point the cone —
-/// and it cuts nowhere else.
+/// and it cuts nowhere else. A `TSlotCutter` cuts on its rim only.
 pub fn derive_tool_cuts(tool: &Tool) -> Vec<Cut> {
     let sil = Silhouette::of(tool);
     match sil {
@@ -442,6 +442,10 @@ pub fn derive_tool_cuts(tool: &Tool) -> Vec<Cut> {
         }
         Silhouette::Ball { .. } => vec![Cut::Nose, Cut::Side],
         Silhouette::Flat { .. } if tool.name == "Drill" => vec![Cut::Form],
+        // A disc on a neck has teeth on its rim. Its outline is an
+        // endmill's with a short flute and a neck; only the kind word says
+        // the end does not cut.
+        Silhouette::Flat { .. } if tool.name == "TSlotCutter" => vec![Cut::Side],
         Silhouette::Flat { .. } => vec![Cut::End, Cut::Side],
     }
 }
@@ -1444,4 +1448,108 @@ pub fn derive_bevel_end_turns(round: &BevelEndRound, op: &Operation, r_ball: f64
 /// pass, where the surface runs out below the bevel's bottom.
 pub fn derive_bevel_end_tip_low(round: &BevelEndRound, turns: &[f64], r_ball: f64) -> f64 {
     turns.iter().map(|&t| round.ball_centre(round.span(t).0, t, r_ball)[2] - r_ball).fold(f64::INFINITY, f64::min)
+}
+
+/// What stands over a boss's wall (ROADMAP item 9): another `ProfileBoss`
+/// whose loop holds this one's and whose top is higher. Below this boss's
+/// top the wall is this boss's own; above it the other's loop is standing
+/// material, and a tool tracing this wall has to pass beside or under it.
+/// Only a `ProfileBoss` is read as standing over one; a round boss over a
+/// neck is not seen yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Overhead {
+    pub name: String,
+    pub points: Vec<Pt>,
+    /// The heights it overhangs through: this boss's top to its own.
+    pub z_from: f64,
+    pub z_to: f64,
+}
+
+pub fn derive_overhead(p: &Part, name: &str) -> Vec<Overhead> {
+    let Some(Feature::ProfileBoss { points, .. }) = p.features.get(name) else { return Vec::new() };
+    let Some((top, _)) = prismatic_boss_z_span(&p.features[name], p.stock.z) else { return Vec::new() };
+    let mut over: Vec<Overhead> = p
+        .features
+        .iter()
+        .filter(|(other, _)| other.as_str() != name)
+        .filter_map(|(other, f)| {
+            let Feature::ProfileBoss { points: theirs, .. } = f else { return None };
+            let (their_top, _) = prismatic_boss_z_span(f, p.stock.z)?;
+            let holds = points.iter().all(|q| crate::stock::point_in_polygon(theirs, q.x, q.y) || crate::stock::dist_to_polygon(theirs, q.x, q.y) < 1e-6);
+            (their_top > top + 1e-9 && holds).then(|| Overhead { name: other.clone(), points: theirs.clone(), z_from: top, z_to: their_top })
+        })
+        .collect();
+    over.sort_by(|a, b| a.name.cmp(&b.name));
+    over
+}
+
+/// The tip heights a `Side` traces a boss wall at, highest first. One, the
+/// wall's base, for every tool but a `TSlotCutter` thinner than the wall is
+/// high: that one cuts in levels, the first with the disc's top at the
+/// wall's top and the last with its tip at the base, evenly spaced and never
+/// more than a thickness apart.
+pub fn derive_wall_levels(p: &Part, op: &Operation) -> Vec<f64> {
+    let (Some(feature), Some(tool)) = (p.features.get(&op.feature_name), p.tools.get(&op.tool_num)) else { return Vec::new() };
+    wall_levels(p, feature, tool)
+}
+
+fn wall_levels(p: &Part, feature: &Feature, tool: &Tool) -> Vec<f64> {
+    let Some((top, base)) = prismatic_boss_z_span(feature, p.stock.z) else { return Vec::new() };
+    match tool.flute_len {
+        Some(thick) if tool.name == "TSlotCutter" && thick < top - base - 1e-9 => {
+            let travel = top - base - thick;
+            let n = (travel / thick - 1e-9).ceil().max(1.0) as usize;
+            (0..=n).map(|k| top - thick - travel * k as f64 / n as f64).collect()
+        }
+        _ => vec![base],
+    }
+}
+
+/// Where a tool tracing a boss's wall would meet what stands over it: the
+/// first height at which its body is wider than the room beside the
+/// overhang, as `(what stands there, tip z, z of the meeting, the body's
+/// radius there, the room)`. `None` when the tool goes clear, or nothing
+/// stands over the wall.
+pub fn derive_overhead_foul(p: &Part, op: &Operation) -> Option<(String, f64, f64, f64, f64)> {
+    derive_overhead_foul_of(p, &op.feature_name, p.tools.get(&op.tool_num)?, op.stock_to_leave.unwrap_or(0.0))
+}
+
+/// The same for a tool on a feature before any run names the pair, which is
+/// how the schedule picks a cutter that fits.
+pub fn derive_overhead_foul_of(p: &Part, name: &str, tool: &Tool, skin: f64) -> Option<(String, f64, f64, f64, f64)> {
+    let feature = p.features.get(name)?;
+    let over = derive_overhead(p, name);
+    if over.is_empty() {
+        return None;
+    }
+    let sil = Silhouette::of(tool);
+    let path: Vec<Pt> = prismatic_boss_cl_loops(feature, tool.dia / 2.0 + skin)?.into_iter().flatten().collect();
+    for o in &over {
+        // The room: how far the tool's axis runs from the overhang's edge,
+        // none where the axis runs under it. Read at the path's vertices
+        // and from the overhang's corners, which is where two polygons
+        // come nearest.
+        let under = path.iter().any(|q| crate::stock::point_in_polygon(&o.points, q.x, q.y) && crate::stock::dist_to_polygon(&o.points, q.x, q.y) > 1e-6);
+        let room = if under {
+            0.0
+        } else {
+            let a = path.iter().map(|q| crate::stock::dist_to_polygon(&o.points, q.x, q.y));
+            let b = o.points.iter().map(|q| crate::stock::dist_to_polygon(&path, q.x, q.y));
+            a.chain(b).fold(f64::INFINITY, f64::min)
+        };
+        for tip in wall_levels(p, feature, tool) {
+            // The body is steps, so it is widest in a stretch just above
+            // its lower end or just above a step inside it.
+            let (lo, hi) = (o.z_from - tip, o.z_to - tip);
+            let mut heights = vec![lo.max(0.0) + 1e-6];
+            heights.extend(sil.rung_heights().into_iter().filter(|h| *h > lo && *h < hi).map(|h| h + 1e-6));
+            for h in heights {
+                let r = sil.radius_at(h);
+                if h < hi && r > room + 1e-6 {
+                    return Some((o.name.clone(), tip, tip + h, r, room));
+                }
+            }
+        }
+    }
+    None
 }
