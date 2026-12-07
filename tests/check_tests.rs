@@ -9015,6 +9015,9 @@ fn test_check_json_carries_the_decline_family() {
 #[test]
 fn test_the_declining_fixtures_are_exactly_the_named_ones() {
     let expected: Vec<(&str, usize)> = vec![
+        // 2026-12-06: the Copy that rounds a bevel's ends cuts a climbing
+        // round, and the removal model holds level sections only.
+        ("bevel_ends.cam", 1),
         ("contour_pocket.cam", 2),
         ("contour_pocket_rough.cam", 2),
         ("mesh.cam", 1),
