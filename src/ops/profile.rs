@@ -697,6 +697,61 @@ pub fn finish_profile_chamfer(
     }
 }
 
+/// The rounds along a bevel's ends, copied by a ball (ROADMAP item 9): on
+/// each round, straight passes up and down the slope, stepped round the arc
+/// from the bevel to the wall. Every pass runs a ball radius on past the top
+/// face, so the plunge and the links at that end are in air. The solid at a
+/// convex corner lies wholly behind the round's own surface carried on, so a
+/// ball touching that surface anywhere touches nothing else; the base below
+/// is the one thing that does not, and `validate` measured the tip against it.
+pub fn finish_bevel_end_rounds(p: &Part, op: &Operation, feature: &Feature, tool: &crate::parse::Tool) -> Result<OpMoves, String> {
+    let rounds = crate::parse::derive_bevel_end_rounds(p, feature)?;
+    let r_ball = tool.dia / 2.0;
+    let feed = op.feed.unwrap_or(p.global_feed);
+    let plunge = op.plunge.unwrap_or(p.global_plunge);
+    let rapid_z = op.rapid_z.unwrap_or(p.global_rapid_z);
+    let clearance_z = op.clearance_z.unwrap_or(p.global_clearance_z);
+    let mut g = Vec::new();
+    g.push(format!(
+        "(--- copy surface: {} with T{} (ball-nose, the R{} round along each end of a bevel, {} of them) ---)",
+        op.feature_name, op.tool_num, f(rounds[0].radius), rounds.len()
+    ));
+    g.push(format!("G00 Z{}", f(clearance_z)));
+    for round in &rounds {
+        let mut turns = crate::parse::derive_bevel_end_turns(round, op, r_ball);
+        turns.reverse(); // from the bevel, where the ball stands highest
+        let ends = |turn: f64| {
+            let (foot, top) = round.span(turn);
+            (round.ball_centre(foot, turn, r_ball), round.ball_centre(top + r_ball, turn, r_ball))
+        };
+        let (_, start) = ends(turns[0]);
+        g.push(format!("G00 X{} Y{}", f(start[0]), f(start[1])));
+        g.push(format!("G00 Z{}", f(rapid_z)));
+        g.push(format!("G01 Z{} F{}", f(start[2]), f(plunge)));
+        let cut = |q: [f64; 3]| format!("G01 X{} Y{} Z{} F{}", f(q[0]), f(q[1]), f(q[2]), f(feed));
+        for (k, &turn) in turns.iter().enumerate() {
+            let (foot, top) = ends(turn);
+            let (from, to) = if k % 2 == 0 { (top, foot) } else { (foot, top) };
+            if k > 0 {
+                // The link from the last pass: a straight line between two
+                // points of the ball's cylinder would cut inside it, so it
+                // goes by the point where the two passes' tangents meet.
+                let before = turns[k - 1];
+                let (mid, half) = ((before + turn) / 2.0, (before - turn) / 2.0);
+                let (s_a, s_b) = if k % 2 == 0 { (round.span(before).1 + r_ball, round.span(turn).1 + r_ball) } else { (round.span(before).0, round.span(turn).0) };
+                let on = round.ball_centre((s_a + s_b) / 2.0, mid, r_ball);
+                let near = round.ball_centre((s_a + s_b) / 2.0, mid, 0.0 - round.radius);
+                let out = 1.0 / half.pcos();
+                g.push(cut([0, 1, 2].map(|i| near[i] + (on[i] - near[i]) * out)));
+                g.push(cut(from));
+            }
+            g.push(cut(to));
+        }
+        g.push(format!("G00 Z{}", f(clearance_z)));
+    }
+    Ok(g.into())
+}
+
 /// The chamfer pass on a loop whose points restate the leg (ROADMAP item 1
 /// slice 9): one lead-in, then the runs in order round the loop, the tip
 /// moving to each run's own Z at the vertex where the leg changes. A run left

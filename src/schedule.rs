@@ -332,6 +332,19 @@ fn propose(p: &Part) -> Schedule {
                     None => out.notes.push(no_endmill(name)),
                 }
                 push_forms(p, name, chamfer.as_ref().map(|c| c.angle), *edge_round, &mut forms, &mut out.notes);
+                // The rounds along a bevel's ends: the largest ball whose
+                // tip stays above the base, a fifth of the radius apart
+                // round the arc (a shop's starting number, to edit).
+                if let (Ok(rounds), Some((_, base))) = (parse::derive_bevel_end_rounds(p, f), parse::prismatic_boss_z_span(f, p.stock.z)) {
+                    let fits = |dia: f64| rounds.iter().all(|r| parse::derive_bevel_end_tip_low(r, &[0.0], dia / 2.0) >= base - 1e-6);
+                    let mut balls: Vec<(usize, f64)> = p.tools.iter().filter(|(_, t)| t.name == "Ballmill").map(|(n, t)| (*n, t.dia)).collect();
+                    balls.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+                    match balls.iter().find(|(_, dia)| fits(*dia)) {
+                        Some((t, _)) => forms.push(format!("run Copy(tool=T{t}, surface={name}, stepover={})", num(rounds[0].radius / 5.0))),
+                        None if balls.is_empty() => out.notes.push(format!("{name}'s rounds along its bevel's ends wait for a Ballmill: none is declared")),
+                        None => out.notes.push(format!("{name}'s rounds along its bevel's ends wait for a smaller Ballmill: the tip of each one declared would reach below the feature's base")),
+                    }
+                }
             }
             Feature::CylinderBoss { dia, x, y, chamfer, edge_round, .. } => {
                 let ring = rim_ring(p, *x, *y, *dia);

@@ -2552,6 +2552,16 @@ def outer_profile_group(cap, cap_idx, wall_idxs, faces, solid, emap,
             strips = " ".join(f"F{j}" for j in strips_seen)
             whys[primary] += (f"; some edges are beveled instead, at more than one angle ({strips}) -- "
                               f"the loop stands a square wall there and the bevels stay residue")
+    # The blends along a bevel's ends at the loop's own radius: the engine
+    # derives them from the round and the bevel, and a ball copies them.
+    end_rounds = []
+    if edge_round is not None and strips_seen and marked:
+        end_rounds = [j for j in ends
+                      if abs(BRepAdaptor_Surface(faces[j - 1].wrapped).Cylinder().Radius() - edge_round[0]) < LIN_TOL]
+        for j in end_rounds:
+            whys[j] = (f"round along a bevel's end on recognized outer profile {name} (top cap F{cap_idx}): "
+                       f"R{fmt(edge_round[0])} between the bevel and the wall beside it -- the loop's "
+                       f"edge_round carried down the bevel's end, cut by a ball, not a standalone face")
     extras = [
         f"# consume with: run Side(tool=..., surface={name}, comp=control)"
         "  [the feature carries its own z + extent]",
@@ -2601,6 +2611,12 @@ def outer_profile_group(cap, cap_idx, wall_idxs, faces, solid, emap,
                 f"# cut it with: run Form(tool=<ChamferMill>, surface={name})  [engine comp; a face wider than",
                 "# the mill's flank is cut in steps]",
             ]
+            if end_rounds:
+                extras += [
+                    "# the model rounds the bevel's ends too, where it meets the wall beside it --",
+                    f"# cut them with: run Copy(tool=<Ballmill>, surface={name}, stepover=...)  [stepover is the",
+                    "# spacing round the arc]",
+                ]
         elif strips_seen:
             extras += [
                 "# some edges of the model are bevels at more than one angle (see their own entries): this",
@@ -2615,7 +2631,7 @@ def outer_profile_group(cap, cap_idx, wall_idxs, faces, solid, emap,
     # whatever stands lower (the disc's rim, every rib's at once): it keeps
     # its own entry and stays free for the next cap's loop.
     members = ([w for w in wall_idxs if w not in deeper] + (chamfer[2] if even or marked else [])
-               + list(round_faces))
+               + list(round_faces) + end_rounds)
     # The primary stays the wall the feature is named for, whatever strip or
     # round has a lower number: the proposal is written at that face.
     return dict(primary=primary, members=members, name=name,

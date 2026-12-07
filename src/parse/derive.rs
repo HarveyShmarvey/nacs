@@ -1291,3 +1291,157 @@ pub fn derive_edge_round_path_points(path: &[crate::offset::OffsetVertex]) -> Ve
     }
     out
 }
+
+/// The round along one sloping end of a bevel (ROADMAP item 9): where a
+/// bevelled edge of a rounded loop meets the wall of the edge beside it, the
+/// two faces meet on a line that climbs from the loop's corner at the
+/// bevel's bottom to the next wall's top. The round is a part of a cylinder
+/// about a line parallel to that one, which no tool carries as a form; a
+/// ball follows it in straight passes.
+///
+/// Positions on it are `(s, turn)`: `s` millimetres up the sharp line from
+/// its foot, `turn` the angle round the arc from the wall (0) to the bevel
+/// (`sweep()`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BevelEndRound {
+    pub radius: f64,
+    /// The foot of the sharp line: the loop's corner, at the bevel's bottom.
+    pub foot: [f64; 3],
+    /// Unit direction up the sharp line.
+    pub up: [f64; 3],
+    /// Outward unit normals of the two faces the round joins: the wall
+    /// beside the bevel, and the bevel.
+    pub wall: [f64; 3],
+    pub bevel: [f64; 3],
+    /// Outward unit normal of the bevelled edge's own wall. The round runs
+    /// out on that wall's plane at its lower end.
+    pub under: [f64; 3],
+    pub z_top: f64,
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+impl BevelEndRound {
+    /// The angle the arc turns through, wall to bevel.
+    pub fn sweep(&self) -> f64 {
+        dot3(self.wall, self.bevel).clamp(-1.0, 1.0).pacos()
+    }
+
+    /// The surface's outward unit normal `turn` round the arc.
+    pub fn normal(&self, turn: f64) -> [f64; 3] {
+        let sweep = self.sweep();
+        let (a, b) = ((sweep - turn).psin() / sweep.psin(), turn.psin() / sweep.psin());
+        [0, 1, 2].map(|k| a * self.wall[k] + b * self.bevel[k])
+    }
+
+    /// From a point of the sharp line to the cylinder's axis: `radius`
+    /// behind both faces.
+    fn to_axis(&self) -> [f64; 3] {
+        let k = -self.radius / (1.0 + dot3(self.wall, self.bevel));
+        [0, 1, 2].map(|i| k * (self.wall[i] + self.bevel[i]))
+    }
+
+    /// Where the surface starts and ends along a pass at `turn`: from the
+    /// plane of the bevelled edge's wall up to the top face.
+    pub fn span(&self, turn: f64) -> (f64, f64) {
+        let (c, n) = (self.to_axis(), self.normal(turn));
+        let touch = [0, 1, 2].map(|k| c[k] + self.radius * n[k]);
+        (-dot3(touch, self.under) / dot3(self.up, self.under), (self.z_top - self.foot[2] - touch[2]) / self.up[2])
+    }
+
+    /// The centre of a ball of radius `r_ball` touching the surface at
+    /// `(s, turn)`.
+    pub fn ball_centre(&self, s: f64, turn: f64, r_ball: f64) -> [f64; 3] {
+        let (c, n) = (self.to_axis(), self.normal(turn));
+        [0, 1, 2].map(|k| self.foot[k] + s * self.up[k] + c[k] + (self.radius + r_ball) * n[k])
+    }
+}
+
+/// The rounds along the ends of a rounded boss loop's bevels: one at each
+/// corner where a bevelled edge meets an edge left to the round. The radius
+/// is the loop's `edge_round`; the bevel's slope needs `chamfer_angle`,
+/// since no tool is at hand to give it. `Err` says why the feature has none.
+pub fn derive_bevel_end_rounds(p: &Part, feature: &Feature) -> Result<Vec<BevelEndRound>, String> {
+    let Feature::ProfileBoss { points, edge_round, .. } = feature else {
+        return Err(format!("a {} has no rounds along a bevel's ends: only a ProfileBoss with edge_round and a bevelled edge does (a pocket's are not built)", feature.kind()));
+    };
+    let radius = edge_round.ok_or("the loop declares no edge_round, so its bevels' ends are sharp")?;
+    let ec = derive_chamfer(p, feature).ok_or("no point of the loop gives an edge a bevel (chamfer_depth= or chamfer_width= after `x y`)")?;
+    let angle = ec.spec.angle.ok_or("the bevel's slope is not stated: add chamfer_angle= to the feature")?;
+    let t = (angle / 2.0).to_radians().ptan();
+    let legs = derive_chamfer_legs(&ec);
+    let n = points.len();
+    // The void is to the right of a CCW loop's travel and to the left of a
+    // CW one's; a boss is validated CW, and this reads the winding anyway.
+    let side = if signed_area(points) > 0.0 { 1.0 } else { -1.0 };
+    let out_of = |i: usize| -> [f64; 3] {
+        let (a, b) = (points[i], points[(i + 1) % n]);
+        let len = (b.x - a.x).phypot(b.y - a.y);
+        [side * (b.y - a.y) / len, -side * (b.x - a.x) / len, 0.0]
+    };
+    let mut rounds = Vec::new();
+    for i in 0..n {
+        let Some(leg) = legs[i] else { continue };
+        let depth = match leg {
+            ChamferLeg::Depth(d) => d,
+            ChamferLeg::Width(w) => w / t,
+        };
+        let width = depth * t;
+        let under = out_of(i);
+        // The corner at each end of edge `i`, the edge beside it there, and
+        // the point that edge runs on to.
+        for (corner, beside, far) in [(i, (i + n - 1) % n, (i + n - 1) % n), ((i + 1) % n, (i + 1) % n, (i + 2) % n)] {
+            if legs[beside].is_some() {
+                continue; // bevel meets bevel: no wall here to round into
+            }
+            let (c, q) = (points[corner], points[far]);
+            let len = (q.x - c.x).phypot(q.y - c.y);
+            let along = [(q.x - c.x) / len, (q.y - c.y) / len, 0.0];
+            let inward = -dot3(under, along);
+            if inward <= 1e-9 {
+                return Err(format!("the bevel's end at ({:.3}, {:.3}) is an inside corner: the bevel and the wall beside it meet in a valley there, which no round follows", c.x, c.y));
+            }
+            let run = width / inward;
+            if run > len + 1e-9 {
+                return Err(format!("the bevel's end at ({:.3}, {:.3}) runs {:.3}mm along the edge beside it, which is {:.3}mm long: the bevel does not end on that edge's wall", c.x, c.y, run, len));
+            }
+            let rise = run.phypot(depth);
+            let slope = depth.phypot(width);
+            rounds.push(BevelEndRound {
+                radius,
+                foot: [c.x, c.y, ec.z_top - depth],
+                up: [along[0] * run / rise, along[1] * run / rise, depth / rise],
+                wall: out_of(beside),
+                bevel: [under[0] * depth / slope, under[1] * depth / slope, width / slope],
+                under,
+                z_top: ec.z_top,
+            });
+        }
+    }
+    if rounds.is_empty() {
+        return Err("no bevelled edge of the loop ends against a rounded one".into());
+    }
+    Ok(rounds)
+}
+
+/// The angles round the arc a ball's passes run at, wall to bevel: evenly
+/// spaced, at most `stepover` apart along the surface or leaving at most
+/// `scallop` between them.
+pub fn derive_bevel_end_turns(round: &BevelEndRound, op: &Operation, r_ball: f64) -> Vec<f64> {
+    let sweep = round.sweep();
+    let step = match (op.scallop, op.stepover) {
+        (Some(h), _) => derive_scallop_angle(h, r_ball, round.radius),
+        (None, Some(s)) => s / round.radius,
+        (None, None) => sweep,
+    };
+    let n = ((sweep / step) - 1e-9).ceil().max(1.0) as usize;
+    (0..=n).map(|k| sweep * k as f64 / n as f64).collect()
+}
+
+/// The lowest a ball's tip goes on a bevel-end round: at the foot of a
+/// pass, where the surface runs out below the bevel's bottom.
+pub fn derive_bevel_end_tip_low(round: &BevelEndRound, turns: &[f64], r_ball: f64) -> f64 {
+    turns.iter().map(|&t| round.ball_centre(round.span(t).0, t, r_ball)[2] - r_ball).fold(f64::INFINITY, f64::min)
+}

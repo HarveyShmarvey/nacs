@@ -3468,6 +3468,7 @@ fn test_gcode_safety_lint() {
         ("chamfer_marks.cam/main.part", None),
         ("chamfer_deep.cam/main.part", None),
         ("round_bevel.cam/main.part", None),
+        ("bevel_ends.cam/main.part", None),
         // K3's acceptance fixture: the derived S word must satisfy the same
         // spindle-before-feed ordering as any declared one.
         ("floor_derive.cam/main.part", None),
@@ -5856,6 +5857,71 @@ fn test_a_rounded_loop_may_bevel_one_edge() {
     assert!(err.contains("at least the round's size"), "{err}");
     let err = parse::parse(&pad("extent=12.0, edge_round=3.0, chamfer_angle=90.0", "    20 20\n    20 60\n    70 60\n    70 20\n")).unwrap_err();
     assert!(err.contains("no point giving a leg"), "{err}");
+}
+
+/// The rounds along a bevel's ends (`bevel_ends.cam`): `Copy` with a ball on
+/// a rounded loop with a bevelled edge cuts the round where the bevel meets
+/// the wall at each end. The ball's centre stays one ball radius off the
+/// round's surface, starts over the bevel and finishes beside the wall.
+#[test]
+fn test_a_ball_copies_the_rounds_along_a_bevels_ends() {
+    let main_src = fs::read_to_string("bevel_ends.cam/main.part").expect("failed to read main.part");
+    let part = parse::parse(&main_src).expect("failed to parse fixture");
+    parse::validate(&part).expect("fixture must validate");
+    let generated = gcode::program(&part).expect("failed to generate program");
+    let golden = fs::read_to_string("tests/bevel_ends.golden.gcode").expect("failed to read golden");
+    assert_eq!(generated.trim(), golden.trim(), "bevel_ends.cam diverged from its golden");
+
+    let op = generated.split("(--- copy surface: Pad with T4").nth(1).expect("the Copy op");
+    let word = |l: &str, w: char| l.split_whitespace().find_map(|t| t.strip_prefix(w)).map(|v| v.parse::<f64>().unwrap());
+    let visits: Vec<Vec<[f64; 3]>> = op
+        .split("G00 Z25.000")
+        .map(|v| v.lines().filter(|l| l.starts_with("G01 X")).map(|l| [word(l, 'X').unwrap(), word(l, 'Y').unwrap(), word(l, 'Z').unwrap()]).collect::<Vec<_>>())
+        .filter(|v| !v.is_empty())
+        .collect();
+    assert_eq!(visits.len(), 2, "one visit to each end of the bevel");
+
+    // The first round joins the bevel on x=20 (6 down, 6 in) to the wall
+    // y=20. Its axis runs up the slope through (21.414, 22, -7.414): 2 behind
+    // the wall and 2 behind the bevel. A 4mm ball's centre rides 4 from it.
+    let s = std::f64::consts::FRAC_1_SQRT_2;
+    let off_axis = |q: &[f64; 3]| {
+        let d = [q[0] - (20.0 + 2.0 * s), q[1] - 22.0, q[2] - (-6.0 - 2.0 * s)];
+        let along = (d[0] + d[2]) * s;
+        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along).sqrt()
+    };
+    let first = &visits[0];
+    assert!(first.iter().all(|q| off_axis(q) > 4.0 - 0.002), "no move comes nearer the round than the ball's radius: {first:?}");
+    let on = first.iter().filter(|q| (off_axis(q) - 4.0).abs() < 0.002).count();
+    // (The first pass starts where the plunge lands, which is no `G01 X` line.)
+    assert_eq!(on, 17, "nine passes, each with two ends on the ball's cylinder: {first:?}");
+    // Over the bevel first: 2 above its plane, behind the wall's. Beside the
+    // wall last: 2 outside it.
+    assert!((first[0][1] - 22.0).abs() < 0.002 && ((first[0][2] + 6.0) - (first[0][0] - 20.0) - 2.0 / s).abs() < 0.003, "{:?}", first[0]);
+    assert!((first.last().unwrap()[1] - 18.0).abs() < 0.002, "{:?}", first.last());
+    // The other end mirrors it about the bevelled edge's middle, y=40.
+    assert!((visits[1][0][1] - 58.0).abs() < 0.002 && (visits[1].last().unwrap()[1] - 62.0).abs() < 0.002, "{:?}", visits[1]);
+
+    // What it refuses, by name.
+    let with = |from: &str, to: &str| {
+        assert!(main_src.contains(from), "{from}");
+        parse::parse(&main_src.replace(from, to)).and_then(|p| parse::validate(&p).map(|_| p)).and_then(|p| gcode::program(&p))
+    };
+    let err = with("run Copy(tool=T4", "run Copy(tool=T5").unwrap_err();
+    assert!(err.contains("write `run Side(...)`"), "{err}");
+    let err = with(", chamfer_angle=90.0", "").unwrap_err();
+    assert!(err.contains("add chamfer_angle="), "{err}");
+    let err = with("    20 20 chamfer_depth=6.0
+    20 60 chamfer_depth=0
+", "    20 20
+    20 60
+").unwrap_err();
+    assert!(err.contains("chamfer_angle beside edge_round") || err.contains("gives an edge a bevel"), "{err}");
+    // A ball too big for the wall left under the bevel would cut the base.
+    let err = with("extent=14.0", "extent=9.0").unwrap_err();
+    assert!(err.contains("below the feature's base"), "{err}");
+    let err = with("stepover=0.4)", "stepover=0.4, scallop=0.01)").unwrap_err();
+    assert!(err.contains("not both"), "{err}");
 }
 
 #[test]
@@ -8949,6 +9015,9 @@ fn test_check_json_carries_the_decline_family() {
 #[test]
 fn test_the_declining_fixtures_are_exactly_the_named_ones() {
     let expected: Vec<(&str, usize)> = vec![
+        // 2026-12-06: the Copy that rounds a bevel's ends cuts a climbing
+        // round, and the removal model holds level sections only.
+        ("bevel_ends.cam", 1),
         ("contour_pocket.cam", 2),
         ("contour_pocket_rough.cam", 2),
         ("mesh.cam", 1),

@@ -1,0 +1,38 @@
+# bevel_ends.cam — the rounds along a bevel's ends (ROADMAP item 9).
+# A rounded loop with one bevelled edge, as round_bevel.cam has. Where the
+# bevel meets the wall at each of its ends the two faces join on a line
+# that climbs from the loop's corner to the next wall's top, and the model
+# rounds that line as it rounds the top edges. No corner rounder follows a
+# climbing edge; a ball does, in straight passes up and down the slope.
+#
+# `Copy` with a ball on the loop cuts those rounds, at the loop's
+# `edge_round`. It needs `chamfer_angle` on the feature, since the ball
+# does not carry the bevel's slope as the chamfer mill does. `stepover` is
+# the spacing round the arc.
+units mm
+feed 800
+plunge 300
+rapid_z 5
+clearance_z 25
+spindle 3000
+
+stock Box(w=90, l=80, h=20, x=0, y=0, z=0)
+
+tool T5 Endmill(dia=10.0)
+tool T2 CornerRounder(radius=2.0, effective_dia=6.0, gauge_z=6.0, dia=12.0, pilot=5.94)
+tool T3 ChamferMill(angle=90.0, gauge_dia=8.0, gauge_z=3.75, dia=12.0, tip_dia=0.5)
+tool T4 Ballmill(dia=4.0)
+
+# CW: a boss bounds standing material, cut from outside.
+feature Pad ProfileBoss(extent=14.0, edge_round=2.0, chamfer_angle=90.0
+    20 20 chamfer_depth=6.0
+    20 60 chamfer_depth=0
+    70 60
+    70 20
+)
+
+run Clear(tool=T5, profile=Pad, stepover=4.0, stepdown=4.0)
+run Side(tool=T5, surface=Pad)
+run Form(tool=T2, surface=Pad)
+run Form(tool=T3, surface=Pad)
+run Copy(tool=T4, surface=Pad, stepover=0.4)

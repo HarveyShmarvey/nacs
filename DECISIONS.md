@@ -224,6 +224,16 @@ back to the round; `chamfer_angle` on the feature line is those bevels'
 angle. The round's pass still runs the whole loop, so a bevel must be at
 least the round's size. The chamfer's pass cuts the bevelled edges only.
 
+**A ball copies the rounds along a bevel's ends (2026-12-06).** Where a
+bevelled edge of a rounded `ProfileBoss` meets the wall beside it, the two
+faces join on a climbing line. `Copy` with a `Ballmill` on that loop rounds
+it at the loop's `edge_round`, in straight passes up the slope, `stepover`
+(or `scallop`) apart round the arc. Every such end on the loop is cut; the
+feature must state `chamfer_angle`. Refused: an end at an inside corner, a
+ball whose tip would pass the feature's base, `comp=control`,
+`stock_to_leave`. The stock model does not yet subtract these rounds, so the
+move check is declined for the op and says so.
+
 ## The program
 
 **Four safety rules, one test.** Units before motion, `G43 H` before a tool's
