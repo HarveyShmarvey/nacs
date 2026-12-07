@@ -168,7 +168,7 @@ pub const STOCK_PROFILE_KEYS: [&str; 3] = ["h", "z", "material"];
 
 /// Every kind word a `tool` line may open with (Phase 36 slice 0), in
 /// `template::TOOL_SPECS`'s order — pinned equal to it by test.
-pub const TOOL_KINDS: [&str; 6] = ["Endmill", "Ballmill", "Drill", "FormTool", "CornerRounder", "ChamferMill"];
+pub const TOOL_KINDS: [&str; 7] = ["Endmill", "Ballmill", "Drill", "TSlotCutter", "FormTool", "CornerRounder", "ChamferMill"];
 
 /// Every key a `tool` line may carry, every kind together: the kind's own
 /// keys and the body ladder (K2 slice 0, DECISIONS.md → "K2, the tool

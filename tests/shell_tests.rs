@@ -3104,3 +3104,23 @@ fn a_window_with_no_project_starts_one_beside_the_imported_model() {
     drop(h);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The new-tool form offers the TSlotCutter (ROADMAP item 9): its disc's
+/// thickness and its neck are answers the form needs, where on the other
+/// rods they are optional.
+#[test]
+fn the_new_tool_form_offers_a_t_slot_cutter() {
+    // The form shut, so the Outline is tall enough to show the Tools header.
+    let mut h = open_pixels(workspace_form_shut(SidebarTab::Outline));
+    settle(&mut h);
+    h.get_by_label("New tool…").click();
+    settle(&mut h);
+    h.query_all_by_role(Role::ComboBox).next().expect("the kind menu").click();
+    settle(&mut h);
+    h.get_by_label("TSlotCutter").click();
+    settle(&mut h);
+    for key in ["dia", "flute_len", "neck_dia", "neck_len"] {
+        assert!(h.query_all_by_label_contains(key).next().is_some(), "the form asks for {key}");
+    }
+    shot(&mut h, "new-tool-t-slot");
+}

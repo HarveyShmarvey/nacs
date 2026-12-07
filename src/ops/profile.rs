@@ -32,6 +32,22 @@ pub fn finish_profile_wall(p: &Part, op: &Operation) -> Result<OpMoves, String> 
         }
         _ => panic!("finish_profile_wall requires a ProfilePocket or ProfileBoss feature"),
     };
+    // A disc thinner than the wall is high traces it once a level, from
+    // under the overhang down (`derive_wall_levels`).
+    let levels = crate::parse::derive_wall_levels(p, op);
+    if levels.len() > 1 {
+        let mut g = Vec::new();
+        for (k, z) in levels.iter().enumerate() {
+            g.push(format!("(level {} of {}: the disc's tip at z={})", k + 1, levels.len(), f(*z)));
+            g.extend(profile_wall_at(p, op, points, *z)?.text);
+        }
+        return Ok(g.into());
+    }
+    profile_wall_at(p, op, points, z_cut)
+}
+
+/// One trace of a profile's wall with the tip at `z_cut`.
+fn profile_wall_at(p: &Part, op: &Operation, points: &[Pt], z_cut: f64) -> Result<OpMoves, String> {
     // Phase 60 (slice 1 the pocket, slice 2 the boss): a loop that runs on or
     // past the blank has OPEN edges — beyond them is air — and the trace
     // follows its WALL stretches only, each chain entered and left along its

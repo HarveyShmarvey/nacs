@@ -320,6 +320,23 @@ fn propose(p: &Part) -> Schedule {
                 Some(t) => voids.push(format!("run Side(tool=T{t}, surface={name})")),
                 None => out.notes.push(no_endmill(name)),
             },
+            // A boss under another one's overhang: its wall is a groove's,
+            // and takes the largest TSlotCutter whose body clears what
+            // stands over it. Nothing clears round it from above.
+            Feature::ProfileBoss { .. } if !parse::derive_overhead(p, name).is_empty() => {
+                let over = &parse::derive_overhead(p, name)[0].name;
+                let mut discs: Vec<(usize, &parse::Tool)> = tools_by_number(p).into_iter().filter(|(_, t)| t.name == "TSlotCutter").collect();
+                discs.sort_by(|a, b| b.1.dia.total_cmp(&a.1.dia));
+                match discs.iter().find(|(_, t)| parse::derive_overhead_foul_of(p, name, t, 0.0).is_none()) {
+                    Some((t, _)) => standing.push(format!("run Side(tool=T{t}, surface={name})")),
+                    None if discs.is_empty() => out.notes.push(format!("{name} stands under {over} and waits for a TSlotCutter: none is declared")),
+                    None => {
+                        let (t, tool) = discs[0];
+                        let (_, _, z, r, room) = parse::derive_overhead_foul_of(p, name, tool, 0.0).expect("it was refused above");
+                        out.notes.push(format!("{name} stands under {over} and waits for a TSlotCutter that fits: T{t}'s body is r {} at z={}, with {} of room beside {over}", num(r), num(z), num(room)));
+                    }
+                }
+            }
             Feature::ProfileBoss { chamfer, edge_round, .. } => {
                 match endmill {
                     Some(t) => {

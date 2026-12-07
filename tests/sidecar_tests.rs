@@ -2226,6 +2226,7 @@ tool T3 Endmill(dia=3.0)
                  tool T2 CornerRounder(radius=1.0, effective_dia=4.0, gauge_z=2.0, dia=6.0, pilot=3.9)
 tool T5 ChamferMill(angle=90.0, gauge_dia=8.0, gauge_z=3.75, dia=12.0, tip_dia=0.5)
 tool T7 Ballmill(dia=3.0)
+tool T8 TSlotCutter(dia=20.0, flute_len=4.0, neck_dia=8.0, neck_len=13.0)
 {proposed}
                  run Clear(tool=T6, profile=F29_Top, stepover=3.0)
 run Clear(tool=T6, profile=F2_Floor, stepover=3.0)
@@ -2234,6 +2235,7 @@ run Side(tool=T6, surface=F16_Profile)
 run Form(tool=T2, surface=F16_Profile)
 run Form(tool=T5, surface=F16_Profile)
 run Copy(tool=T7, surface=F16_Profile, stepover=0.2)
+run Side(tool=T8, surface=F17_Neck)
 ");
     let part = parse::parse(&src).expect("the pocket and the outline it opens through parse together");
     let (program, _) = gcode::program_with_moves(&part).expect("the outline is cut and its edge rounded");
@@ -2249,6 +2251,15 @@ run Copy(tool=T7, surface=F16_Profile, stepover=0.2)
     assert_eq!(faces[7].status, "proposed", "{report}");
     assert!(!report.contains("cylinder_axis_tilted"), "{report}");
     assert!(program.contains("(--- copy surface: F16_Profile with T7 (ball-nose, the R1.000 round along each end of a bevel, 2 of them) ---)"), "{program}");
+    // The neck under the head is a boss of its own, its top the head's
+    // underside, and the groove round it is this setup's: a disc on a neck
+    // traces its wall with the tip on the groove's floor.
+    assert!(proposed.contains("feature F17_Neck ProfileBoss(z=14.0, extent=4.0\n    0.0 36.0\n    56.0 36.0\n    56.0 4.0\n    0.0 4.0\n)"), "{proposed}");
+    for face in [4, 16, 17, 18, 24] {
+        assert_eq!(faces[face].status, "proposed", "F{}: the groove's faces are the neck's: {report}", face + 1);
+    }
+    let neck = program.split("(--- side contour (engine): F17_Neck with T8 ---)").nth(1).expect("the groove is cut");
+    assert!(neck.contains("G01 Z10.000"), "{neck}");
 }
 
 /// ROADMAP item 9: a round boss whose top edge is broken by a bevel. The

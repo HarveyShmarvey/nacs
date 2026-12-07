@@ -60,6 +60,19 @@ feature F16_Profile ProfileBoss(z=26.0, extent=16.0, edge_round=1.0, chamfer_ang
     60.0 0.0
 )
 
+# F17: the neck under recognized outer profile F16_Profile: upright walls F17 F18 F19 from z=10.0 up to the head's underside at z=14.0, chained into the neck's own loop (closed along the head's outline where the neck is flush with it); a boss whose top is under the head, so its wall is a groove's, cut by a disc on a neck (CHECKLIST row 2.11)
+# consume with: run Side(tool=<TSlotCutter>, surface=F17_Neck)  [after F16_Profile's own Side, which
+# clears the blank outside the head down to the groove's floor]
+# the neck stands under F16_Profile: the disc must be no thicker than the groove is high (4.0), and its
+# neck must clear the head all the way up; the engine measures both and refuses a cutter that does
+# not fit. The room is least at the head's corners, where the tool's axis swings round the neck's.
+feature F17_Neck ProfileBoss(z=14.0, extent=4.0
+    0.0 36.0
+    56.0 36.0
+    56.0 4.0
+    0.0 4.0
+)
+
 # F27: cylindrical, axis +Z, full revolution, material inside (a standing boss), flat top cap F29, clean base at z=21.0 (CHECKLIST row 2.4)
 # finish the wall with: run Side(tool=..., surface=F27_Boss, stepover=...)  [stepover is the ring spacing up the wall]
 # the tool rides outside at R + r_tool (convex flank; finish_cylinder's mirror)

@@ -429,6 +429,7 @@ pub const TOOL_SPECS: &[ToolSpec] = &[
     ToolSpec { kind: "Endmill", keys: &[req("dia")] },
     ToolSpec { kind: "Ballmill", keys: &[req("dia")] },
     ToolSpec { kind: "Drill", keys: &[req("dia")] },
+    ToolSpec { kind: "TSlotCutter", keys: &[req("dia"), req("flute_len"), req("neck_dia"), req("neck_len")] },
     ToolSpec { kind: "FormTool", keys: &[req("dia"), PROFILE, opt("cut_bottom"), opt("cut_top"), SOURCE] },
     ToolSpec {
         kind: "CornerRounder",
@@ -470,6 +471,10 @@ pub fn tool_key_says(kind: &str, key: &str) -> Option<&'static str> {
         ("ChamferMill", "gauge_z") => "height above the tip of gauge_dia; not the tool's length",
         ("ChamferMill", "dia") => "the body's outside diameter, above the cone",
         ("ChamferMill", "tip_dia") => "the flat at the tip; no ground cone comes to a point",
+        ("TSlotCutter", "dia") => "the disc's diameter",
+        ("TSlotCutter", "flute_len") => "the disc's thickness",
+        ("TSlotCutter", "neck_dia") => "the diameter of the neck above the disc",
+        ("TSlotCutter", "neck_len") => "the neck's length, from the disc's top to the shank",
         ("CornerRounder", "radius") => "the arc's radius, as sold",
         ("CornerRounder", "effective_dia") => "the diameter the arc meets the wall at",
         ("CornerRounder", "gauge_z") => "height above the tip of the arc's top; not the tool's length",
@@ -481,7 +486,8 @@ pub fn tool_key_says(kind: &str, key: &str) -> Option<&'static str> {
 
 /// A kind's whole key list — its own keys, then the body ladder.
 pub fn tool_keys(spec: &ToolSpec) -> Vec<&'static Key> {
-    spec.keys.iter().chain(BODY.iter()).collect()
+    // A kind that requires a body key lists it once, among its own.
+    spec.keys.iter().chain(BODY.iter().filter(|b| !spec.keys.iter().any(|k| k.name == b.name))).collect()
 }
 
 /// The number slot's reading: `T3` or `3`, one positive whole number.

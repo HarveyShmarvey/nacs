@@ -629,6 +629,11 @@ pub struct DeclaredPart<'a> {
     /// `i`'s footprint — that solid's own hole. Judged once here, on the
     /// outlines, so `claim_at` stays a per-cell lookup.
     own_void: Vec<Vec<bool>>,
+    /// `necks[i]`: the bosses standing under standing feature `i`, each as
+    /// its loop and the heights its own wall spans (`derive_overhead`, read
+    /// from the other side). Through those heights the lower boss's loop is
+    /// the wall, and feature `i` claims nothing outside it.
+    necks: Vec<Vec<(Vec<Pt>, f64, f64)>>,
     /// What each op was PERMITTED to overhang (Phase 32 slice 3, fork D):
     /// its swath and its floor. Undeclared stock inside one is stock an op
     /// may sweep — the same rule `check_moves` reads, read here so the field
@@ -672,7 +677,20 @@ impl<'a> DeclaredPart<'a> {
             .iter()
             .map(|(_, f)| end.removals.iter().map(|r| nested_in(&r.section, &p.stock, f, p.stock.z)).collect())
             .collect();
-        DeclaredPart { end, stock_top: p.stock.z, standing, own_void, permitted }
+        let necks = standing
+            .iter()
+            .map(|(over, _)| {
+                p.features
+                    .iter()
+                    .filter(|(name, _)| crate::parse::derive_overhead(p, name).iter().any(|o| o.name == *over))
+                    .filter_map(|(_, f)| match f {
+                        Feature::ProfileBoss { points, .. } => crate::parse::prismatic_boss_z_span(f, p.stock.z).map(|(top, base)| (points.clone(), base, top)),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        DeclaredPart { end, stock_top: p.stock.z, standing, own_void, necks, permitted }
     }
 
     /// The model's own total-accounting flag; false means no claim may be made.
@@ -701,6 +719,12 @@ impl<'a> DeclaredPart<'a> {
     pub fn claim_at(&self, x: f64, y: f64, z: f64) -> Option<PartClaim<'_>> {
         for (i, (name, f)) in self.standing.iter().enumerate() {
             if !standing_solid_at(f, self.stock_top, x, y, z) {
+                continue;
+            }
+            // Beside a boss that stands under this one the narrower wall is
+            // the declared one: the groove between them is not this
+            // feature's material.
+            if self.necks[i].iter().any(|(loop_, base, top)| z > *base && z <= *top && !point_in_polygon(loop_, x, y)) {
                 continue;
             }
             let own_void = self
@@ -2963,7 +2987,8 @@ pub(crate) fn removals_for(p: &Part, op: &Operation) -> Option<Vec<Removal>> {
             if op.cuts_walls() =>
         {
             let t = tool?;
-            if t.name != "Endmill" {
+            let disc = t.name == "TSlotCutter";
+            if t.name != "Endmill" && !disc {
                 return None;
             }
             let r = t.dia / 2.0;
@@ -3002,7 +3027,8 @@ pub(crate) fn removals_for(p: &Part, op: &Operation) -> Option<Vec<Removal>> {
                         .collect()
                 }
             };
-            let cut = Silhouette::of(t).cutting_top().map_or(top - base, |h| h.min(top - base));
+            // A disc's levels cover the wall whatever its thickness.
+            let cut = if disc { top - base } else { Silhouette::of(t).cutting_top().map_or(top - base, |h| h.min(top - base)) };
             let mut out = Vec::with_capacity(loops.len() * 2);
             for path in loops {
                 for material_inside in [true, false] {

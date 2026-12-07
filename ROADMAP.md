@@ -840,9 +840,17 @@ One page. What is built, what is next, and the debts we know about.
    with a ball on the loop cuts them (`bevel_ends.cam`), the import proposes
    them with the outline (`block_outline`) and `nacs --schedule` writes the
    line with the largest ball that clears the base.
-   Still refused on that part: the groove (a T-slot cutter). A slot in a
-   side face waits on a quarter turn. The stock model does not subtract the
-   end rounds, so the move check declines on that `Copy`. Not
+   Twelfth pass (2026-12-06): the groove. The neck under the head proposes
+   as a boss of its own with the groove's floor and the head's underside
+   (`block_outline`: 24 of 29 faces, the rest the base's sides and bottom),
+   a `TSlotCutter` traces its wall (`t_slot.cam`), and any tool whose body
+   would meet the head is refused, which nothing checked before.
+   `nacs --schedule` gives the wall to the largest disc that fits.
+   Still open on that part: a slot in a side face waits on a quarter turn.
+   The stock model does not subtract the end rounds, so the move check
+   declines on that `Copy`. Only a `ProfileBoss` is read as standing over
+   another; a saw and a keyseat cutter would be further kind words for the
+   `TSlotCutter`'s class; a tapered shank is declared as a square step. Not
    built: an endmill with a corner radius, which is what leaves a floor
    fillet.
 

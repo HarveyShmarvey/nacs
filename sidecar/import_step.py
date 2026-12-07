@@ -2884,6 +2884,89 @@ def under_loop(face, loop, tol=2.0 * CHORD_TOL):
                for v in face.Vertices())
 
 
+def neck_group(g, head, under, faces, loop, z_under, z_floor):
+    """The neck under a head with a groove round it (ROADMAP item 9): the
+    upright planar walls between the groove's floor and the head's
+    underside, chained in plan into the neck's own loop. Where the chain is
+    open its two ends lie on the head's outline (the neck is flush with the
+    head on that side) and it closes straight across. The loop is a boss
+    whose top is the underside: the engine reads the head as standing over
+    it, and a T-slot cutter traces its wall. None when the walls are not
+    all planes or do not chain into one loop."""
+    tol = 10.0 * LIN_TOL
+    walls, segs = [], []
+    for j, what in under:
+        f = faces[j - 1]
+        bb = f.BoundingBox()
+        if what != "a wall of the neck" or abs(bb.zmin - z_floor) > tol or abs(bb.zmax - z_under) > tol:
+            continue
+        if f.geomType() != "PLANE":
+            return None
+        ends = sorted({(round(v.X, 6), round(v.Y, 6)) for v in f.Vertices()})
+        if len(ends) != 2:
+            return None
+        walls.append(j)
+        segs.append(ends)
+    if len(walls) < 2:
+        return None
+
+    def near(a, b):
+        return math.hypot(a[0] - b[0], a[1] - b[1]) <= 2.0 * CHORD_TOL
+
+    # Start at an end no other wall shares, if there is one: an open chain.
+    def shared(pt, skip):
+        return any(near(pt, q) for k, sg in enumerate(segs) if k != skip for q in sg)
+    start = next(((k, e) for k, sg in enumerate(segs) for e in (0, 1) if not shared(sg[e], k)), (0, 0))
+    k, e = start
+    pts, left = [segs[k][e], segs[k][1 - e]], set(range(len(segs))) - {k}
+    while left:
+        nxt = next(((m, i) for m in sorted(left) for i in (0, 1) if near(segs[m][i], pts[-1])), None)
+        if nxt is None:
+            return None
+        m, i = nxt
+        pts.append(segs[m][1 - i])
+        left.discard(m)
+    if near(pts[0], pts[-1]):
+        pts.pop()
+    elif not all(dist_to_loop(q, loop) <= 2.0 * CHORD_TOL for q in (pts[0], pts[-1])):
+        return None
+    if len(pts) < 3:
+        return None
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(pts, pts[1:] + pts[:1]))
+    if area > 0:
+        pts.reverse()  # CW: material inside
+    primary = min(walls)
+    name = f"F{primary}_Neck"
+    sides = [j for j, what in under if what == "the head's underside"]
+    floor = [j for j, what in under if what == "the pad under the head"
+             and abs(faces[j - 1].BoundingBox().zmin - z_floor) <= tol]
+    part = (f"feature {name} ProfileBoss(z={fmt(z_under)}, extent={fmt(z_under - z_floor)}\n"
+            + "".join(f"    {fmt(x)} {fmt(y)}\n" for x, y in pts) + ")")
+    wall_words = " ".join(f"F{j}" for j in sorted(walls))
+    whys = {j: (f"wall of the neck under recognized outer profile {head}: the groove between the "
+                f"head's underside at z={fmt(z_under)} and its floor at z={fmt(z_floor)}") for j in walls}
+    whys[primary] = (f"the neck under recognized outer profile {head}: upright walls {wall_words} from "
+                     f"z={fmt(z_floor)} up to the head's underside at z={fmt(z_under)}, chained into the "
+                     f"neck's own loop (closed along the head's outline where the neck is flush with it); "
+                     f"a boss whose top is under the head, so its wall is a groove's, cut by a disc on a neck")
+    for j in sides:
+        whys[j] = (f"the underside of {head} over the groove round {name}: the top of the groove, "
+                   f"made by the top of the disc that cuts the neck's wall")
+    for j in floor:
+        whys[j] = (f"the floor of the groove round {name}, under {head}: made by the foot of the disc "
+                   f"that cuts the neck's wall")
+    extras = [
+        f"# consume with: run Side(tool=<TSlotCutter>, surface={name})  [after {head}'s own Side, which",
+        "# clears the blank outside the head down to the groove's floor]",
+        f"# the neck stands under {head}: the disc must be no thicker than the groove is high "
+        f"({fmt(z_under - z_floor)}), and its",
+        "# neck must clear the head all the way up; the engine measures both and refuses a cutter that does",
+        "# not fit. The room is least at the head's corners, where the tool's axis swings round the neck's.",
+    ]
+    return dict(primary=primary, members=sorted(walls + sides + floor), name=name, part=part,
+                row="2.11", whys=whys, extras=extras, under_head=True)
+
+
 def settle_heads(member_of, wall_fail, cap_note, floor_fail, faces, emap,
                  face_index, z_solid_min):
     """A head on a narrower neck, from above: nothing reaches what is under
@@ -2997,6 +3080,13 @@ def settle_heads(member_of, wall_fail, cap_note, floor_fail, faces, emap,
                     "# head nothing stands outside this outline, and the blank's side there is otherwise no setup's",
                 ]
                 g["z_base"] = z_pad
+                neck = neck_group(g, name, under, faces, loop, z_base, z_pad)
+                if neck is not None:
+                    for m in neck["members"]:
+                        member_of[m] = neck
+                        wall_fail.pop(m, None)
+                        floor_fail.pop(m, None)
+                        cap_note.pop(m, None)
         if fail or len(floors) != 1:
             continue  # the fallback below: the head keeps its base
         z_floor = next(iter(floors))
@@ -3948,6 +4038,8 @@ def recognize(step_path, solid_sel=None, up="z+", allowance=None, blank=None, gi
     other_setup = {}
     for g in {id(g): g for g in member_of.values()}.values():
         p = g["primary"]
+        if g.get("under_head"):
+            continue  # a neck under a head is covered and still this setup's: a disc reaches it
         if p in covered:
             kind_p = faces[p - 1].geomType().lower()
             for m in g["members"]:

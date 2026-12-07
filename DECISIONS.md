@@ -234,6 +234,16 @@ ball whose tip would pass the feature's base, `comp=control`,
 `stock_to_leave`. The stock model does not yet subtract these rounds, so the
 move check is declined for the op and says so.
 
+**A wall under an overhang, and the TSlotCutter (2026-12-06).** A
+`ProfileBoss` whose loop lies inside a taller `ProfileBoss`'s stands under
+it: above the lower boss's top the upper one overhangs its wall. A `Side` or
+`Clear` there is refused unless the tool's body, read off its outline at
+every level, clears the overhang; this holds for every kind (it was not
+checked before). The kind word says where the teeth are, which no outline
+can: `TSlotCutter` (`dia`, `flute_len`, `neck_dia`, `neck_len`) cuts on its
+rim only, runs `Side` on a `ProfileBoss` and nothing else, and traces a wall
+higher than its disc in levels from under the overhang down.
+
 ## The program
 
 **Four safety rules, one test.** Units before motion, `G43 H` before a tool's
