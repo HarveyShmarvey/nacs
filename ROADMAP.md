@@ -835,9 +835,14 @@ One page. What is built, what is next, and the debts we know about.
    takes the next endmill down. So does a slot too small for it, and an
    island follows its pocket's tool (the 2 mm slot in the side face, as a
    third setup imported on its own).
-   Still refused on that part, in the order to take them: the rounds along
-   the bevel's two ends (no tool in the grammar cuts them), the groove (a
-   T-slot cutter). A slot in a side face waits on a quarter turn. Not
+   Eleventh pass (2026-12-06): the rounds along the bevel's two ends, which
+   the import refused as tilted cylinders, are the outline's own: `Copy`
+   with a ball on the loop cuts them (`bevel_ends.cam`), the import proposes
+   them with the outline (`block_outline`) and `nacs --schedule` writes the
+   line with the largest ball that clears the base.
+   Still refused on that part: the groove (a T-slot cutter). A slot in a
+   side face waits on a quarter turn. The stock model does not subtract the
+   end rounds, so the move check declines on that `Copy`. Not
    built: an endmill with a corner radius, which is what leaves a floor
    fillet.
 

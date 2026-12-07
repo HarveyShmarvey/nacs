@@ -298,6 +298,11 @@ pub fn finish(p: &Part, op: &Operation) -> Result<crate::gcode::OpMoves, String>
     if tool.chamfer.is_some() {
         return finish_chamfer(p, op, feature, tool);
     }
+    // A ball copying a profile cuts the rounds along its bevels' ends;
+    // `validate` let no other Copy on a profile through.
+    if op.op_type == crate::parse::OpType::Copy && matches!(feature, Feature::ProfilePocket { .. } | Feature::ProfileBoss { .. }) {
+        return crate::ops::profile::finish_bevel_end_rounds(p, op, feature, tool);
+    }
     if tool.profile.is_some() {
         return match feature {
             Feature::Sphere { .. } => finish_sphere_profile(p, op, feature, tool).map(Into::into),

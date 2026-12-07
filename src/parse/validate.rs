@@ -855,6 +855,38 @@ fn validate_clear_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -
     Ok(())
 }
 
+/// A `Copy` with a ball on a profile: the rounds along its bevels' ends.
+fn validate_bevel_end_copy(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -> Result<(), String> {
+    let name = &op.feature_name;
+    let rounds = derive_bevel_end_rounds(p, feature).map_err(|why| format!(
+        "Copy operation feature '{name}' with T{}: a ball on a profile copies the rounds along its bevels' ends, and {why}",
+        op.tool_num
+    ))?;
+    let has_stepover = op.stepover.unwrap_or(0.0) > 0.0;
+    let has_scallop = op.scallop.unwrap_or(0.0) > 0.0;
+    if has_stepover == has_scallop {
+        return Err(format!("Copy operation feature '{name}' requires a positive stepover (the spacing round the arc) or a scallop, and not both"));
+    }
+    if op.comp == CompMode::Control {
+        return Err(format!("Copy operation feature '{name}' takes no comp=control: a control compensates in the plane, and these passes climb"));
+    }
+    if op.stock_to_leave.is_some() {
+        return Err(format!("Copy operation feature '{name}' does not carry stock_to_leave: the rounds along a bevel's ends are cut to size in one visit"));
+    }
+    let r_ball = tool.dia / 2.0;
+    let Some((_, base)) = prismatic_boss_z_span(feature, p.stock.z) else { return Ok(()) };
+    for round in &rounds {
+        let low = derive_bevel_end_tip_low(round, &derive_bevel_end_turns(round, op, r_ball), r_ball);
+        if low < base - 1e-6 {
+            return Err(format!(
+                "Copy operation feature '{name}' with T{}: at the foot of the round at ({:.3}, {:.3}) the ball's tip reaches z={:.3}, {:.3}mm below the feature's base at z={:.3} — use a smaller ball, or a bevel that ends higher above the base",
+                op.tool_num, round.foot[0], round.foot[1], low, base - low, base
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// A `Side`, `Copy` or `Form` along a wall or over a surface: the contact the
 /// tool makes with the feature, and every register and offset that rides on it.
 fn validate_wall_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) -> Result<(), String> {
@@ -872,6 +904,12 @@ fn validate_wall_op(p: &Part, op: &Operation, tool: &Tool, feature: &Feature) ->
             "{verb} operation feature '{}' is cut by T{}, a Drill — a drill cuts by its form at points and follows no surface",
             op.feature_name, op.tool_num
         ));
+    }
+    // A ball on a rounded, bevelled boss loop copies the rounds along the
+    // bevel's ends (ROADMAP item 9). The loop is a wall to every other
+    // tool, so this is asked before the contact check below.
+    if op.op_type == OpType::Copy && tool.name == "Ballmill" && tool.profile.is_none() && matches!(feature, Feature::ProfilePocket { .. } | Feature::ProfileBoss { .. }) {
+        return validate_bevel_end_copy(p, op, tool, feature);
     }
     // The contact check (Phase 36 slice 1): the verb names
     // the part of the tool that cuts, and the tool and the

@@ -19,12 +19,13 @@
       "why": "the level at z=26.0, below the part's topmost height and with nothing beside it rising above it: 1 face (F2) at one height; nothing stands above it outside a proposed feature, so the whole blank clears to it around what stands, the islands and voids derived from containment"
     },
     {
-      "checklist_row": "2.20",
-      "code": "cylinder_axis_tilted",
+      "checklist_row": "2.2",
+      "feature": "F16_Profile",
       "id": "F3",
-      "reason": "cylindrical face with axis not parallel to +Z (oblique cylinder, CHECKLIST row 2.20)",
-      "status": "unsupported",
-      "surface": "cylinder"
+      "part": "feature F16_Profile ProfileBoss(z=26.0, extent=16.0, edge_round=1.0, chamfer_angle=90.0\n    0.0 0.0 chamfer_depth=12.0\n    0.0 40.0 chamfer_depth=0.0\n    60.0 40.0\n    60.0 0.0\n)",
+      "status": "proposed",
+      "surface": "cylinder",
+      "why": "round along a bevel's end on recognized outer profile F16_Profile (top cap F2): R1.0 between the bevel and the wall beside it -- the loop's edge_round carried down the bevel's end, cut by a ball, not a standalone face"
     },
     {
       "checklist_row": "2.1",
@@ -64,12 +65,13 @@
       "why": "vertical wall of recognized pocket F9_Pocket (floor F9)"
     },
     {
-      "checklist_row": "2.20",
-      "code": "cylinder_axis_tilted",
+      "checklist_row": "2.2",
+      "feature": "F16_Profile",
       "id": "F8",
-      "reason": "cylindrical face with axis not parallel to +Z (oblique cylinder, CHECKLIST row 2.20)",
-      "status": "unsupported",
-      "surface": "cylinder"
+      "part": "feature F16_Profile ProfileBoss(z=26.0, extent=16.0, edge_round=1.0, chamfer_angle=90.0\n    0.0 0.0 chamfer_depth=12.0\n    0.0 40.0 chamfer_depth=0.0\n    60.0 40.0\n    60.0 0.0\n)",
+      "status": "proposed",
+      "surface": "cylinder",
+      "why": "round along a bevel's end on recognized outer profile F16_Profile (top cap F2): R1.0 between the bevel and the wall beside it -- the loop's edge_round carried down the bevel's end, cut by a ball, not a standalone face"
     },
     {
       "checklist_row": "2.1",

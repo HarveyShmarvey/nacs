@@ -2225,6 +2225,7 @@ tool T6 Endmill(dia=6.0)
 tool T3 Endmill(dia=3.0)
                  tool T2 CornerRounder(radius=1.0, effective_dia=4.0, gauge_z=2.0, dia=6.0, pilot=3.9)
 tool T5 ChamferMill(angle=90.0, gauge_dia=8.0, gauge_z=3.75, dia=12.0, tip_dia=0.5)
+tool T7 Ballmill(dia=3.0)
 {proposed}
                  run Clear(tool=T6, profile=F29_Top, stepover=3.0)
 run Clear(tool=T6, profile=F2_Floor, stepover=3.0)
@@ -2232,6 +2233,7 @@ run Clear(tool=T3, profile=F9_Pocket, stepover=1.5)
 run Side(tool=T6, surface=F16_Profile)
 run Form(tool=T2, surface=F16_Profile)
 run Form(tool=T5, surface=F16_Profile)
+run Copy(tool=T7, surface=F16_Profile, stepover=0.2)
 ");
     let part = parse::parse(&src).expect("the pocket and the outline it opens through parse together");
     let (program, _) = gcode::program_with_moves(&part).expect("the outline is cut and its edge rounded");
@@ -2241,6 +2243,12 @@ run Form(tool=T5, surface=F16_Profile)
     // so the blank's side under the bevel's foot is cut away and the chamfer
     // mill's tip, half a millimetre below that foot, is in air.
     assert!(program.contains("(--- chamfer edge (engine): F16_Profile with T5 ---)"), "{program}");
+    // The rounds along the bevel's two ends are the outline's too (they were
+    // refused as tilted cylinders), and a ball copies them.
+    assert_eq!(faces[2].status, "proposed", "{report}");
+    assert_eq!(faces[7].status, "proposed", "{report}");
+    assert!(!report.contains("cylinder_axis_tilted"), "{report}");
+    assert!(program.contains("(--- copy surface: F16_Profile with T7 (ball-nose, the R1.000 round along each end of a bevel, 2 of them) ---)"), "{program}");
 }
 
 /// ROADMAP item 9: a round boss whose top edge is broken by a bevel. The

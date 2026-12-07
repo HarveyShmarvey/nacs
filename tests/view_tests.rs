@@ -1454,9 +1454,12 @@ fn test_every_corpus_finding_is_a_row_and_anchors_or_says_why_not() {
     // 2026-11-07 (ROADMAP item 3, slice 6): an op that cuts nothing says so;
     // `pocket_levels.cam`'s End runs at the floor in the air its Clear left,
     // and that is the fixture's first finding. 49 → 50, 37 → 38.
-    assert_eq!(rows_total, 50, "the corpus's findings, as rows");
+    // 2026-12-06 (ROADMAP item 9): `bevel_ends.cam`'s Copy cuts rounds the
+    // stock model has no removal for, and the move check declines on it by
+    // name. 50 → 51, 38 → 39.
+    assert_eq!(rows_total, 51, "the corpus's findings, as rows");
     // …and that advisory was the fixture's only finding. 45 → 44.
-    assert_eq!(fixtures_with, 38); // 44 → 36 on 2026-10-28, with the deleted fixtures
+    assert_eq!(fixtures_with, 39); // 44 → 36 on 2026-10-28, with the deleted fixtures
     assert!(marks_total >= 30, "the anchored ones: {marks_total}");
 }
 

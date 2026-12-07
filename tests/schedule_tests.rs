@@ -390,3 +390,24 @@ fn test_a_void_the_earlier_program_cut_is_written_given_and_only_its_mouth_is_sc
     gcode::program(&p).unwrap_or_else(|e| panic!("the scheduled project must emit: {e}"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The rounds along a bevel's ends (ROADMAP item 9): on a rounded loop with
+/// a bevelled edge the schedule writes a `Copy` after the round and the
+/// bevel, with the largest ball whose tip stays above the feature's base.
+#[test]
+fn test_the_schedule_copies_the_rounds_along_a_bevels_ends_with_a_ball_that_fits() {
+    let src = fs_fixture().replace("run ", "# run ");
+    let with_balls = |balls: &str| src.replace("tool T4 Ballmill(dia=4.0)\n", balls);
+    let (_, s) = schedule_of(&with_balls("tool T4 Ballmill(dia=4.0)\ntool T6 Ballmill(dia=12.0)\n"));
+    let text = s.lines.join("\n");
+    assert!(text.ends_with("run Copy(tool=T4, surface=Pad, stepover=0.4)"), "the 12mm ball's tip would cut the base: {text}");
+    let (_, s) = schedule_of(&with_balls("tool T6 Ballmill(dia=12.0)\n"));
+    assert!(!s.lines.join("\n").contains("run Copy"), "{:?}", s.lines);
+    assert!(s.notes.iter().any(|n| n.contains("wait for a smaller Ballmill")), "{:?}", s.notes);
+    let (_, s) = schedule_of(&with_balls(""));
+    assert!(s.notes.iter().any(|n| n.contains("Pad's rounds along its bevel's ends wait for a Ballmill")), "{:?}", s.notes);
+}
+
+fn fs_fixture() -> String {
+    std::fs::read_to_string("bevel_ends.cam/main.part").expect("failed to read main.part")
+}
