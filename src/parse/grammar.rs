@@ -2375,7 +2375,7 @@ pub fn parse_into(src: &str, p: &mut Part, base_dir: Option<&std::path::Path>) -
                     }
                     let Some(axis_word) = up_word.and_then(|w| w.strip_prefix("up=")) else {
                         return Err(format!(
-                            "line {}: given from's second word is up=<axis> (the sidecar's own word: z+ or z-), not '{}'",
+                            "line {}: given from's second word is up=<axis> (the sidecar's own word: z+, z-, x+, x-, y+ or y-), not '{}'",
                             lineno + 1, up_word.unwrap_or("")
                         ));
                     };

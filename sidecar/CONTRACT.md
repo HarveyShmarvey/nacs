@@ -80,8 +80,8 @@ machine that only the human knows, so they are declared, never guessed:
   Default `0,0,0`: an earlier program at the model's own zero.
 - `--given PROJECT --blank WORDS` (ROADMAP item 1, slice 12) — the second
   setup. The engine, which has the earlier program, computes its blank
-  turned as `--up` says (`z+` or `z-`; a quarter turn is refused, since a
-  program reads no other turn between setups) and hands it over as the
+  turned as `--up` says (any of the six; a quarter turn is a `Box` blank's
+  alone, since a round on its side is no stock a program has) and hands it over as the
   stock statement's words, `Cylinder(dia=, h=, x=, y=, z=)` or
   `Box(w=, l=, h=, x=, y=, z=)`; `PROJECT` is the path as the `given from`
   line will name it. The sidecar reads the model unchanged and measures the

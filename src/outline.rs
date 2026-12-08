@@ -288,16 +288,13 @@ fn given_from_lines(p: &Part) -> Vec<String> {
     let (Some(gf), Some(air)) = (&p.given_from, crate::stock::given_from_air(p)) else {
         return Vec::new();
     };
-    let turn = match gf.up {
-        crate::parse::UpAxis::ZPlus => "the same side up (no turn)",
-        crate::parse::UpAxis::ZMinus => "turned over (y → −y, z → −z)",
-    };
+    let turn = gf.up.says();
     let mut out = vec![format!(
         "given from {} up={}{}: {} removal(s) from {} of its {} op(s), {} — air at prefix 0{}",
         gf.project,
         gf.up.word(),
         crate::stock::at_word(gf.at),
-        air.removals.len(),
+        air.removals.len() + air.turned.as_ref().map_or(0, |t| t.removals.len()),
         air.ops_read,
         gf.part.operations.len(),
         turn,

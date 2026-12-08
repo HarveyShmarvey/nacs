@@ -327,7 +327,7 @@ fn test_a_given_blank_is_the_earlier_programs_turned_over_and_the_rim_is_that_se
         (vec!["--blank", blank], "go together"),
         (vec!["--given", "../f.cam", "--blank", "Cylinder(dia=100, h=31, x=0, y=0, z=0)"], "stands 10.0 outside the given blank"),
         (vec!["--given", "../f.cam", "--blank", blank, "--allowance", "1"], "--allowance with --blank"),
-        (vec!["--up", "x+", "--given", "../f.cam", "--blank", blank], "only z+"),
+        (vec!["--up", "x+", "--given", "../f.cam", "--blank", blank], "lies on its side"),
     ] {
         let out = Command::new(VENV_PYTHON).args(["sidecar/import_stock.py", "tests/fixtures/disc_step.step", "-o"]).arg(outdir.join("refused")).args(&args).output().unwrap();
         assert!(!out.status.success(), "{args:?}");
@@ -2499,5 +2499,65 @@ fn test_the_origin_is_the_point_asked_for_in_both_proposals() {
         let out = Command::new(VENV_PYTHON).args(["sidecar/import_step.py", step, "-o"]).arg(&outdir).args(&args).output().expect("failed to run the sidecar");
         assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains(says), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
     }
+    let _ = fs::remove_dir_all(&outdir);
+}
+
+/// A second setup on its side (ROADMAP item 9): `side_slot.step` stood with
+/// its -x face up and given `side_slot.cam`, whose blank the engine turns a
+/// quarter. The stock proposal carries the `given from … up=x-` line with
+/// the earlier zero, the slot proposes as a pocket in the new top face, and
+/// the two together are a program the engine accepts. A round blank on its
+/// side is refused. Skips without the venv.
+#[test]
+fn test_a_side_setup_is_given_the_earlier_blank_turned_a_quarter() {
+    if !Path::new(VENV_PYTHON).exists() {
+        println!("Skipping sidecar side-setup test: sidecar/.venv not installed (see sidecar/README.md)");
+        return;
+    }
+    let outdir = std::env::temp_dir().join(format!("nacs_sidecar_side_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outdir);
+    let top = fs::canonicalize("side_slot.cam").unwrap().to_string_lossy().trim_start_matches(r"\?\").to_string();
+    let setup = nacs::view::ImportSetup { up: Some("x-".into()), given: top.clone(), ..Default::default() };
+    let given = setup.given_args(Path::new(".")).unwrap();
+    assert_eq!(given[3], "Box(w=30, l=42, h=61, x=-30, y=-1, z=0)", "the earlier blank, its sides swapped");
+    for script in ["sidecar/import_stock.py", "sidecar/import_step.py"] {
+        let out = Command::new(VENV_PYTHON).args([script, "tests/fixtures/side_slot.step", "--up", "x-", "--origin", "min,min,max"]).args(&given).arg("-o").arg(&outdir).output().expect("failed to run the sidecar");
+        assert!(out.status.success(), "{script}: {}", String::from_utf8_lossy(&out.stderr));
+    }
+    let stock = fs::read_to_string(outdir.join("proposed_stock.part")).unwrap();
+    assert!(stock.ends_with(&format!("stock Box(w=30.0, l=42.0, h=61.0, x=0.0, y=0.0, z=0.0)
+given from {top} up=x- at=30.0,1.0,0.0
+")), "{stock}");
+    assert!(stock.contains("turned on its side (up=x-)"), "{stock}");
+    let part = fs::read_to_string(outdir.join("proposed.part")).unwrap();
+    let slot = "feature F12_Pocket ProfilePocket(z=0.0, extent=3.0
+    8.0 19.0
+    20.0 19.0
+    20.0 23.0
+    8.0 23.0
+)";
+    assert!(part.contains(slot), "{part}");
+    let statements: String = stock.lines().filter(|l| !l.starts_with('#')).map(|l| format!("{l}
+")).collect();
+    let main = format!("units mm
+feed 400
+plunge 150
+rapid_z 5
+clearance_z 25
+spindle 6000
+{statements}tool T3 Endmill(dia=3.0)
+{slot}
+run Clear(tool=T3, profile=F12_Pocket, stepover=1.0, stepdown=1.5)
+");
+    fs::write(outdir.join("main.part"), main).unwrap();
+    let p = match parse::load_project(&outdir.to_string_lossy()) {
+        Ok(p) => p,
+        Err(parse::LoadError::Io(e)) | Err(parse::LoadError::Parse(e)) => panic!("the proposed side setup must load: {e}"),
+    };
+    assert!(gcode::program(&p).unwrap().contains("Z-3.000"));
+    // The step the earlier program cut, in this frame: air beside the slot's end.
+    assert!(!nacs::stock::remaining_before(&p, 0).material_at(25.0, 21.0, -10.0));
+    let out = Command::new(VENV_PYTHON).args(["sidecar/import_stock.py", "tests/fixtures/side_slot.step", "--up", "x-", "--given", "../f.cam", "--blank", "Cylinder(dia=122, h=31, x=0, y=0, z=0)", "-o"]).arg(outdir.join("refused")).output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("lies on its side"), "{}", String::from_utf8_lossy(&out.stderr));
     let _ = fs::remove_dir_all(&outdir);
 }

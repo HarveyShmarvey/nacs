@@ -225,7 +225,9 @@ fn test_the_statement_s_own_refusals() {
     assert!(refuse(&format!("given from {front}")).contains("up= is not defaulted"));
     assert!(refuse("given from").contains("up= is not defaulted"));
     assert!(refuse(&format!("given from {front} z-")).contains("second word is up=<axis>"));
-    assert!(refuse(&format!("given from {front} up=x+")).contains("quarter turn"));
+    // A quarter turn is read; what refuses is the blank, which turned on its
+    // side is no longer this program's.
+    assert!(refuse(&format!("given from {front} up=x+")).contains("on its side, x up"));
     assert!(refuse(&format!("given from {front} up=sideways")).contains("not an axis word"));
     assert!(refuse("given from nowhere_such.cam up=z-").contains("no such project"));
     assert!(refuse(&format!("given from {front} up=z-\ngiven from {front} up=z-")).contains("declared twice"));
@@ -580,4 +582,60 @@ fn test_a_setup_zeroed_elsewhere_without_at_is_told_the_word() {
     assert!(e.contains("up=z- at=45,25,0:") && e.contains("at=45,25,5 on the `given from` line"), "{e}");
     let dir = back_zeroed_at("at_bad", " at=45,25", [45.0, 25.0, 5.0]);
     assert!(load_err(&dir.to_string_lossy()).contains("third word is at=x,y,z"));
+}
+
+/// A quarter turn (ROADMAP item 9): `side_slot_side.cam` stands
+/// `side_slot.cam`'s block on its side. The blank is the earlier box with
+/// its sides swapped, the step the earlier program cut is air here, asked
+/// point by point, and both programs match their goldens.
+#[test]
+fn test_a_quarter_turn_reads_the_earlier_cuts_as_air() {
+    for name in ["side_slot", "side_slot_side"] {
+        let p = load(&format!("{name}.cam"));
+        let golden = fs::read_to_string(format!("tests/{name}.golden.gcode")).unwrap();
+        assert_eq!(nacs::gcode::program(&p).unwrap().trim(), golden.trim(), "{name}.cam diverged from its golden");
+    }
+    let side = load("side_slot_side.cam");
+    let gf = side.given_from.as_ref().unwrap();
+    assert_eq!(stock::stock_words_row(&stock::shift_stock(&stock::turn_stock(&gf.part.stock, gf.up), gf.at)), "Box(w=30, l=42, h=61, x=0, y=-1, z=0)");
+    let air = stock::given_from_air(&side).unwrap();
+    assert!(air.declined.is_empty() && air.removals.is_empty() && air.ops_read == 2, "{air:?}");
+    let before = stock::remaining_before(&side, 0);
+    assert!(before.complete);
+    // The step: 10 deep from the earlier top (x here from 20 to 30), 20
+    // along the earlier x (z here down to -20).
+    assert!(!before.material_at(25.0, 20.0, -10.0), "the step is air");
+    assert!(!before.material_at(21.0, 0.0, -19.0), "to its corner");
+    assert!(before.material_at(19.0, 20.0, -10.0), "the block under the step's floor stands");
+    assert!(before.material_at(25.0, 20.0, -21.0), "and so does the block past the step's wall");
+    // The slot's own removal ends the air it runs out into.
+    let after = stock::remaining_after(&side, 1);
+    assert!(!after.material_at(12.0, 20.0, -1.0) && after.material_at(12.0, 20.0, -4.0));
+    let report = vox::rest_report(&side, Some(0.5)).unwrap();
+    assert!(report.contains("swept field: complete") && report.contains("declared model: complete"), "{report}");
+    assert!(report.contains("forgotten (declared removed, never swept): none") && report.contains("violated (declared part, swept anyway): none"), "{report}");
+    // 30 x 42 x 61 less the step (10 x 42 x 20) and the slot: a field that
+    // missed the step would stand 8,400 mm³ more.
+    let line = report.lines().find(|l| l.starts_with("standing material:")).unwrap();
+    let mm3: f64 = line.split("(~").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
+    assert!(mm3 > 67_000.0 && mm3 < 69_500.0, "{line}");
+}
+
+/// Each of the six turns undoes itself through `turn_back`, carries its
+/// named axis onto +Z, and only a Box blank turns a quarter.
+#[test]
+fn test_the_six_turns_and_the_blanks_they_take() {
+    for (word, axis) in [("z+", [0.0, 0.0, 1.0]), ("z-", [0.0, 0.0, -1.0]), ("x+", [1.0, 0.0, 0.0]), ("x-", [-1.0, 0.0, 0.0]), ("y+", [0.0, 1.0, 0.0]), ("y-", [0.0, -1.0, 0.0])] {
+        let up = parse::UpAxis::from_word(word).unwrap();
+        assert_eq!(up.turn(axis), [0.0, 0.0, 1.0], "{word}");
+        assert_eq!(up.turn_back(up.turn([1.0, 2.0, 3.0])), [1.0, 2.0, 3.0], "{word}");
+    }
+    let front = scratch("round_front_q", &format!("{HEAD}stock Cylinder(dia=300, h=65, x=0, y=0, z=65)
+tool T5 Endmill(dia=8.0)
+"));
+    let side = scratch("round_side_q", &format!("{HEAD}given from {} up=y+
+stock Cylinder(dia=300, h=65, x=0, y=0, z=65)
+", front.to_string_lossy()));
+    let e = load_err(&side.to_string_lossy());
+    assert!(e.contains("is a Cylinder, and a quarter turn lays it on its side"), "{e}");
 }

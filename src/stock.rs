@@ -554,6 +554,33 @@ pub struct RemainingStock {
     /// which case this model over-states material and no consumer may read it.
     /// Total accounting: the gap is reported, never absorbed.
     pub complete: bool,
+    /// The air of an earlier program turned a quarter (`given from …
+    /// up=x+`), which no removal of this frame can state: asked point by
+    /// point, the point turned back. Only `material_at` reads it; a reader
+    /// of `removals` (an open edge, a place a body can stand) does not see
+    /// it and takes that air for material.
+    pub earlier: Option<std::sync::Arc<TurnedAir>>,
+}
+
+/// An earlier program's removals in ITS frame, with the turn and the move
+/// that carry its points into this one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TurnedAir {
+    pub removals: Vec<Removal>,
+    pub up: UpAxis,
+    pub at: [f64; 3],
+}
+
+impl TurnedAir {
+    /// A point of this program in the earlier program's frame.
+    pub fn back(&self, q: [f64; 3]) -> [f64; 3] {
+        self.up.turn_back([q[0] - self.at[0], q[1] - self.at[1], q[2] - self.at[2]])
+    }
+
+    pub fn removes(&self, x: f64, y: f64, z: f64, slack: f64) -> bool {
+        let [u, v, w] = self.back([x, y, z]);
+        self.removals.iter().any(|r| r.removes(u, v, w, slack))
+    }
 }
 
 impl RemainingStock {
@@ -585,7 +612,7 @@ impl RemainingStock {
         if !in_blank {
             return false;
         }
-        !self.removals.iter().any(|r| r.removes(x, y, z, slack))
+        !self.removals.iter().any(|r| r.removes(x, y, z, slack)) && !self.earlier.as_ref().is_some_and(|e| e.removes(x, y, z, slack))
     }
 }
 
@@ -1430,7 +1457,7 @@ fn remaining_over(p: &Part, n_ops: usize) -> RemainingStock {
             None => complete = false,
         }
     }
-    RemainingStock { stock: p.stock.clone(), removals, complete }
+    RemainingStock { stock: p.stock.clone(), removals, complete, earlier: given_from_air(p).and_then(|a| a.turned.clone()) }
 }
 
 /// How far, in plan, a given tilted bore's section may drift across one slab
@@ -1505,29 +1532,43 @@ pub fn given_removals(p: &Part) -> Vec<Removal> {
 /// A point turned as `up=` says: `z+` leaves it, `z-` is the part turned
 /// over — 180° about the X axis through the ORIGIN, (x, y, z) → (x, −y, −z).
 /// The sidecar's `UP_ROTATIONS["z-"]`, twinned (`parse::UpAxis`).
+///
+/// These two are the plan and the height halves of a turn that keeps a
+/// column a column; a quarter turn mixes them and never comes here
+/// (`turn_removal` refuses it, `turn_program` keeps `TurnedAir` instead).
 fn turn_pt(q: Pt, up: UpAxis) -> Pt {
     match up {
-        UpAxis::ZPlus => q,
         UpAxis::ZMinus => Pt { x: q.x, y: -q.y },
+        _ => q,
     }
 }
 
 fn turn_z(z: f64, up: UpAxis) -> f64 {
     match up {
-        UpAxis::ZPlus => z,
         UpAxis::ZMinus => -z,
+        _ => z,
     }
 }
 
 /// The earlier program's stock in THIS program's frame. A box or a round is
 /// a box or a round turned over: the same w, l, h; the datum corner moves to
 /// where the turn puts the opposite corner, and the top is the old bottom.
+///
+/// A quarter turn is a box's alone (`validate` refuses the others): its two
+/// opposite corners turned, and the sides read off between them.
 pub fn turn_stock(s: &Stock, up: UpAxis) -> Stock {
     match up {
         UpAxis::ZPlus => s.clone(),
         // `0.0 - v`, not `-v`: a corner at the origin turns to +0, so the
         // refusal that prints both stocks never shows a `-0`.
         UpAxis::ZMinus => Stock { y: 0.0 - (s.y + s.l), z: s.h - s.z, ..s.clone() },
+        _ => {
+            let a = up.turn([s.x, s.y, s.z - s.h]);
+            let b = up.turn([s.x + s.w, s.y + s.l, s.z]);
+            let lo = |i: usize| a[i].min(b[i]) + 0.0;
+            let hi = |i: usize| a[i].max(b[i]) + 0.0;
+            Stock { x: lo(0), y: lo(1), z: hi(2), w: hi(0) - lo(0), l: hi(1) - lo(1), h: hi(2) - lo(2), ..s.clone() }
+        }
     }
 }
 
@@ -1633,6 +1674,9 @@ fn turn_removal(r: &Removal, up: UpAxis) -> Result<Removal, String> {
     if up == UpAxis::ZPlus {
         return Ok(r.clone());
     }
+    if up.quarter() {
+        return Err("a column turned a quarter lies on its side, which a removal between two heights cannot state".to_string());
+    }
     let ceiling = match &r.floor {
         Floor::Flat(_) => None,
         f => Some(turn_floor(f, up).map_err(|why| format!("{} floor turned over is {why}", kind_with_article(f)))?),
@@ -1725,6 +1769,10 @@ pub struct GivenFromAir {
     /// One sentence per removal the model could not carry, naming the
     /// earlier op. Non-empty makes the model INCOMPLETE.
     pub declined: Vec<String>,
+    /// For a quarter turn, the same removals left in the earlier frame:
+    /// `removals` is then empty, and the stock model asks these point by
+    /// point (`RemainingStock::earlier`).
+    pub turned: Option<std::sync::Arc<TurnedAir>>,
 }
 
 /// The earlier program's air (Phase 48 slice 1): every removal its OWN ops
@@ -1760,6 +1808,13 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
             ));
             continue;
         };
+        if up.quarter() {
+            // Kept as they are: a point turned back is exact for every
+            // removal, the shaped floors too, so nothing is declined here.
+            ops_read += usize::from(!rs.is_empty());
+            removals.extend(rs);
+            continue;
+        }
         let mut read_one = false;
         for r in &rs {
             match turn_removal(r, up) {
@@ -1774,7 +1829,11 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
             ops_read += 1;
         }
     }
-    GivenFromAir { removals, ops_read, declined }
+    if up.quarter() {
+        let turned = Some(std::sync::Arc::new(TurnedAir { removals, up, at }));
+        return GivenFromAir { removals: Vec::new(), ops_read, declined, turned };
+    }
+    GivenFromAir { removals, ops_read, declined, turned: None }
 }
 
 /// What the program before this one left as air, as `given from` holds
@@ -1831,11 +1890,9 @@ pub enum Certificate {
 }
 
 /// A point turned into the earlier program's frame: `at` taken off, then
-/// the turn, which is its own inverse (none, or a half turn), so this is
-/// `turn_pt` and `turn_z` again.
+/// the turn undone.
 fn turn_point_back(q: [f64; 3], up: UpAxis, at: [f64; 3]) -> [f64; 3] {
-    let t = turn_pt(Pt { x: q[0] - at[0], y: q[1] - at[1] }, up);
-    [t.x, t.y, turn_z(q[2] - at[2], up)]
+    up.turn_back([q[0] - at[0], q[1] - at[1], q[2] - at[2]])
 }
 
 /// The samples the certificate asks of one given void: for every removal
@@ -1882,7 +1939,7 @@ pub fn certify_given(p: &Part, name: &str) -> Option<Certificate> {
         return Some(Certificate::Declined);
     }
     let Some(f) = p.features.get(name) else { return None };
-    let earlier = RemainingStock { stock: p.stock.clone(), removals: air.removals.clone(), complete: true };
+    let earlier = RemainingStock { stock: p.stock.clone(), removals: air.removals.clone(), complete: true, earlier: air.turned.clone() };
     let samples = certificate_samples(p, f);
     for s in &samples {
         if !earlier.material_at(s[0], s[1], s[2]) {
@@ -1976,7 +2033,7 @@ pub fn given_from_findings(p: &Part) -> Vec<crate::parse::Finding> {
     // The reverse: a turned removal whose top is this face, judged at its
     // rims' centroid a hair under the face, against what this program's
     // own givens subtract.
-    let named = RemainingStock { stock: p.stock.clone(), removals: p.given.iter().filter_map(|n| p.features.get(n)).filter_map(|f| given_removal(p, f)).flatten().collect(), complete: true };
+    let named = RemainingStock { stock: p.stock.clone(), removals: p.given.iter().filter_map(|n| p.features.get(n)).filter_map(|f| given_removal(p, f)).flatten().collect(), complete: true, earlier: None };
     let top = p.stock.z;
     // Once per earlier FEATURE, at its first op that reaches: a bore the
     // earlier program cleared and then wall-finished is one void here.

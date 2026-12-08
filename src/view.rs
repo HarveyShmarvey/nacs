@@ -4740,9 +4740,8 @@ impl ImportSetup {
     /// the parser finds a `given from` path — as written, then against the
     /// project's directory — and loaded through the one `load_project`
     /// home, so a program that does not stand on its own is refused with
-    /// its own sentence. The turn is `up=`'s word, z+ or z- (a quarter turn
-    /// is no turn a program reads, `UpAxis::from_word`'s own refusal), and
-    /// the turned stock is `stock::turn_stock`, the validator's own, so the
+    /// its own sentence. The turn is `up=`'s word (a quarter turn is a Box's
+    /// alone), and the turned stock is `stock::turn_stock`, the validator's own, so the
     /// line this writes is the line the validator will accept. A Profile
     /// blank has an outline to mirror, which this does not write.
     pub fn given_args(&self, project_dir: &std::path::Path) -> Result<Vec<String>, String> {
@@ -4764,6 +4763,12 @@ impl ImportSetup {
             return Err(format!(
                 "given=`{given}`: the earlier program's blank is a Profile over {} points, whose outline turned over this door does not write — declare the turned outline by hand",
                 points.len()
+            ));
+        }
+        if up.quarter() && part.stock.shape != parse::StockShape::Box {
+            return Err(format!(
+                "given=`{given}` with up={}: the earlier program's blank is not a Box, and a quarter turn lays it on its side, which a program has no stock for",
+                up.word()
             ));
         }
         let turned = crate::stock::turn_stock(&part.stock, up);
