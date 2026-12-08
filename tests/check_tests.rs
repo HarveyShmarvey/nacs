@@ -3562,6 +3562,8 @@ fn test_gcode_safety_lint() {
         // through `given from`.
         ("through_plate.cam/main.part", None),
         ("through_plate_back.cam/main.part", None),
+        ("side_slot.cam/main.part", None),
+        ("side_slot_side.cam/main.part", None),
         // Three parts a run, one in each of three registers.
         ("several_offsets.cam/main.part", None),
     ];

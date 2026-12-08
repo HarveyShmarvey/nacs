@@ -39,7 +39,7 @@ from import_step import (MARGIN_KEYS, UP_ROTATIONS, allowance_even,  # noqa: E40
                          origin_note, parse_allowance, parse_blank, parse_origin,
                          parse_point, place_in_given, place_origin,
                          plan_bounding_cylinder, prism_outline, round_side,
-                         select_solid)
+                         select_solid, turned_words)
 
 def propose_stock(step_path, solid_sel=None, up="z+", allowance=None, blank=None, given=None, origin=None,
                   given_origin=(0.0, 0.0, 0.0)):
@@ -71,12 +71,12 @@ def propose_stock(step_path, solid_sel=None, up="z+", allowance=None, blank=None
         side, top = blank_margins(blank, faces, bb)
         lines = [f"# Proposed stock by sidecar/import_stock.py from {given}, the program"]
         lines += textwrap.wrap(
-            f"before this one (--given): its blank turned over (up={up}), not measured "
-            f"from the model -- the blank turned over must be the blank, and "
+            f"before this one (--given): its blank {turned_words(up)} (up={up}), not measured "
+            f"from the model -- the blank {turned_words(up)} must be the blank, and "
             f"`given from` reads that program's cuts as air here. It stands "
             f"{fmt(side)} outside the model's plan and {fmt(top)} above its top.",
             width=68, initial_indent="# ", subsequent_indent="# ")
-        about = (f"the blank of {given} turned over, " +
+        about = (f"the blank of {given} {turned_words(up)}, " +
                  (f"dia {fmt(vals['dia'])} h {fmt(vals['h'])}" if kind == "Cylinder"
                   else f"{fmt(vals['w'])} x {fmt(vals['l'])} x {fmt(vals['h'])}"))
         statement = [f"stock {blank_words(kind, vals)}", f"given from {given} up={up}{at_word(given_at)}"]
@@ -129,12 +129,6 @@ def propose_stock(step_path, solid_sel=None, up="z+", allowance=None, blank=None
     return "\n".join(lines + statement) + "\n", kind, about
 
 
-def up_turn(up):
-    """The turn a program reads between two setups: z+ (none) or z- (turned
-    over); a quarter turn is no word the grammar has."""
-    return up if up in ("z+", "z-") else None
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("step", type=Path, help="input STEP file")
@@ -167,8 +161,6 @@ def main():
     if args.blank is not None:
         if any(allowance.values()):
             sys.exit("error: --allowance with --blank: the given blank says how far it stands outside the model")
-        if up_turn(args.up) is None:
-            sys.exit(f"error: --given with --up {args.up}: a program reads only z+ (the same side) and z- (the part turned over) for the turn between two setups")
         try:
             blank = parse_blank(args.blank)
         except ValueError as e:

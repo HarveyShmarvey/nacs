@@ -1693,16 +1693,21 @@ impl Stock {
 /// boundary, like `CHORD_TOL_MM`: an author who imported the second setup
 /// with `--up z-` says `up=z-` here and means the same frame.
 ///
-/// Only the two turns that keep a column a column are carried: `z+` (no
-/// turn — a second program on the same side) and `z-` (the part turned
-/// over, 180° about X: (x, y, z) → (x, −y, −z)). The four quarter turns are
-/// in the table and are declined by name: a quarter turn makes a vertical
-/// void a horizontal one, which the stock model's section-between-heights
-/// `Removal` cannot hold.
+/// `z+` is no turn (a second program on the same side) and `z-` the part
+/// turned over, 180° about X: (x, y, z) → (x, −y, −z). Those two keep a
+/// column a column, so the earlier program's removals are turned into this
+/// frame. The four quarter turns (the part on its side) make a vertical void
+/// a horizontal one, which a section-between-heights `Removal` cannot hold:
+/// there the removals stay in the earlier frame and a point is turned back
+/// to ask them (`stock::TurnedAir`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum UpAxis {
     ZPlus,
     ZMinus,
+    XPlus,
+    XMinus,
+    YPlus,
+    YMinus,
 }
 
 impl UpAxis {
@@ -1710,12 +1715,11 @@ impl UpAxis {
         match word {
             "z+" => Ok(UpAxis::ZPlus),
             "z-" => Ok(UpAxis::ZMinus),
-            "x+" | "x-" | "y+" | "y-" => Err(format!(
-                "up={word} is a quarter turn — a vertical void turned a quarter becomes a horizontal one, which the stock model holds no section for; only up=z- (the part turned over) and up=z+ (the same side) are read"
-            )),
-            _ => Err(format!(
-                "up={word} is not an axis word — the sidecar's own: z+, z- (and x+, x-, y+, y-, which a program cannot read yet)"
-            )),
+            "x+" => Ok(UpAxis::XPlus),
+            "x-" => Ok(UpAxis::XMinus),
+            "y+" => Ok(UpAxis::YPlus),
+            "y-" => Ok(UpAxis::YMinus),
+            _ => Err(format!("up={word} is not an axis word — the sidecar's own: z+, z-, x+, x-, y+, y-")),
         }
     }
 
@@ -1723,6 +1727,55 @@ impl UpAxis {
         match self {
             UpAxis::ZPlus => "z+",
             UpAxis::ZMinus => "z-",
+            UpAxis::XPlus => "x+",
+            UpAxis::XMinus => "x-",
+            UpAxis::YPlus => "y+",
+            UpAxis::YMinus => "y-",
+        }
+    }
+
+    /// The part on its side: one of the four turns by 90°.
+    pub fn quarter(self) -> bool {
+        !matches!(self, UpAxis::ZPlus | UpAxis::ZMinus)
+    }
+
+    /// A point of the earlier program, turned into this one's directions
+    /// (before `at` moves it): the sidecar's `UP_ROTATIONS`, each a turn
+    /// about the origin that carries the named axis onto +Z.
+    pub fn turn(self, q: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = q;
+        match self {
+            UpAxis::ZPlus => [x, y, z],
+            UpAxis::ZMinus => [x, -y, -z],
+            UpAxis::YPlus => [x, -z, y],
+            UpAxis::YMinus => [x, z, -y],
+            UpAxis::XPlus => [-z, y, x],
+            UpAxis::XMinus => [z, y, -x],
+        }
+    }
+
+    /// `turn` undone: a point of this program in the earlier one's directions.
+    pub fn turn_back(self, q: [f64; 3]) -> [f64; 3] {
+        let [x, y, z] = q;
+        match self {
+            UpAxis::ZPlus => [x, y, z],
+            UpAxis::ZMinus => [x, -y, -z],
+            UpAxis::YPlus => [x, z, -y],
+            UpAxis::YMinus => [x, -z, y],
+            UpAxis::XPlus => [z, y, -x],
+            UpAxis::XMinus => [-z, y, x],
+        }
+    }
+
+    /// The turn in words, for a sentence.
+    pub fn says(self) -> &'static str {
+        match self {
+            UpAxis::ZPlus => "the same side up (no turn)",
+            UpAxis::ZMinus => "turned over (y → −y, z → −z)",
+            UpAxis::YPlus => "on its side, y up (y → z, z → −y)",
+            UpAxis::YMinus => "on its side, −y up (y → −z, z → y)",
+            UpAxis::XPlus => "on its side, x up (x → z, z → −x)",
+            UpAxis::XMinus => "on its side, −x up (x → −z, z → x)",
         }
     }
 }

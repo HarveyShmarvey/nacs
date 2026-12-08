@@ -121,6 +121,21 @@ UP_ROTATIONS = {
     "x+": ((0, 1, 0), -90),
     "x-": ((0, 1, 0), 90),
 }
+
+
+def turn_point(up, q):
+    """A model point after the --up turn: UP_ROTATIONS in closed form, the
+    engine's `UpAxis::turn` twinned."""
+    x, y, z = q
+    return {"z+": (x, y, z), "z-": (x, -y, -z), "y+": (x, -z, y),
+            "y-": (x, z, -y), "x+": (-z, y, x), "x-": (z, y, -x)}[up]
+
+
+def turned_words(up):
+    """How the earlier blank got here, for a sentence."""
+    return "turned over" if up in ("z+", "z-") else "turned on its side"
+
+
 # The other setup's up axis: the model turned over.
 UP_OPPOSITE = {"z+": "z-", "z-": "z+", "y+": "y-", "y-": "y+",
                "x+": "x-", "x-": "x+"}
@@ -3870,12 +3885,10 @@ def place_in_given(solid, up, blank, given_origin, origin):
     Then the origin asked for here becomes 0,0,0 for both. Returns the
     solid, the blank, where the earlier program's zero now sits (the
     `given from` line's at=) and the point that became zero."""
-    gx, gy, gz = given_origin
-    if up == "z-":
-        gy, gz = -gy, -gz
-    elif up != "z+":
-        raise ValueError(f"--given with --up {up}: a program reads only z+ and z- "
-                         "for the turn between two setups")
+    gx, gy, gz = (c + 0.0 for c in turn_point(up, given_origin))
+    if up not in ("z+", "z-") and blank[0] != "Box":
+        raise ValueError(f"--given with --up {up}: a {blank[0]} blank turned a quarter "
+                         "lies on its side, which a program has no stock for; only a Box does")
     if (gx, gy, gz) != (0.0, 0.0, 0.0):
         solid = solid.translate(cq.Vector(-gx, -gy, -gz))
     kind, vals = blank
@@ -4216,7 +4229,7 @@ def build_outputs(step_path, entries, proposals, n_faces, meta):
         if "given" in meta:
             lines += textwrap.wrap(
                 f"imported with --given {meta['given']}: the blank is the earlier "
-                f"program's turned over, {meta['blank']} (--blank); what that program "
+                f"program's {turned_words(meta.get('up', 'z+'))}, {meta['blank']} (--blank); what that program "
                 "cut is air here (given from), and the plan-bounding rim stands as it "
                 "left it", width=78, initial_indent="# ", subsequent_indent="# ")
         if "margins" in meta:

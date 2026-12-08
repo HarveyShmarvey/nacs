@@ -1868,6 +1868,19 @@ pub fn validate(p: &Part) -> Result<(), String> {
     // load (`stock::turn_program`, held in `GivenFrom`), and a removal
     // that cannot be turned is declined there by name, never refused here.
     if let Some(gf) = &p.given_from {
+        // On its side only a box is still a blank the stock model holds: a
+        // round or an outline lying down is neither a Cylinder nor a Profile.
+        if gf.up.quarter() && gf.part.stock.shape != crate::parse::StockShape::Box {
+            return Err(format!(
+                "given from '{}' up={}: the earlier program's blank is a {}, and a quarter turn lays it on its side, which the stock model holds no shape for — only a Box turns a quarter",
+                gf.project,
+                gf.up.word(),
+                match gf.part.stock.shape {
+                    crate::parse::StockShape::Cylinder { .. } => "Cylinder",
+                    _ => "Profile",
+                },
+            ));
+        }
         let turned = crate::stock::shift_stock(&crate::stock::turn_stock(&gf.part.stock, gf.up), gf.at);
         if !crate::stock::stocks_coincide(&turned, &p.stock) {
             // The same blank zeroed elsewhere is one word away: say it.
@@ -1891,6 +1904,7 @@ pub fn validate(p: &Part) -> Result<(), String> {
                 match gf.up {
                     UpAxis::ZPlus => "not at all",
                     UpAxis::ZMinus => "over (y → −y, z → −z)",
+                    up => up.says(),
                 },
                 if gf.at == [0.0; 3] { "" } else { " and moved" },
                 crate::stock::stock_words_row(&turned),

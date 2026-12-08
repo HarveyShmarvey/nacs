@@ -777,7 +777,7 @@ One page. What is built, what is next, and the debts we know about.
    Problems, in `--outline` and as a warning on stderr.
    Not built: moving the origin after features are accepted (import
    again); a margin on a blank that is the model's own outline (a plain
-   prism); a third setup; a quarter turn between setups; a front and its flipped back in one program
+   prism); a third setup; a front and its flipped back in one program
    (fronts on G54, backs on G55); a different part in each register.
    Idea, not built: orientation advice at import. Recognize from all six
    directions, then rank them: the one that reaches the most features,
@@ -846,7 +846,14 @@ One page. What is built, what is next, and the debts we know about.
    a `TSlotCutter` traces its wall (`t_slot.cam`), and any tool whose body
    would meet the head is refused, which nothing checked before.
    `nacs --schedule` gives the wall to the largest disc that fits.
-   Still open on that part: a slot in a side face waits on a quarter turn.
+   Thirteenth pass (2026-12-08): the slot in a side face. `given from …
+   up=x-` (any quarter turn) stands a box blank on its side with the
+   earlier cuts as air (`side_slot.cam`, `side_slot_side.cam`), and the
+   import proposes that setup with the line written.
+   Still open on that part: air turned a quarter is asked point by point,
+   so a slot that runs out into it keeps the tool's radius at that end
+   unless it is drawn past the edge; the outline under a side setup's top
+   proposes as a boss though the earlier setup cut it; a chain of setups.
    The stock model does not subtract the end rounds, so the move check
    declines on that `Copy`. Only a `ProfileBoss` is read as standing over
    another; a saw and a keyseat cutter would be further kind words for the

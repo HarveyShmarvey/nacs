@@ -6839,8 +6839,8 @@ fn test_the_import_command_is_judged_before_it_runs() {
     // The fourth word (slice 12): the program before this one. Its blank
     // turned as up= says is handed to the sidecar as --blank, computed from
     // the project's own stock through the validator's turn; the allowance
-    // word is not sent beside it. A quarter turn, a missing project and a
-    // Profile blank are refused by name.
+    // word is not sent beside it. A missing project and a Profile blank are
+    // refused by name.
     let front = std::fs::canonicalize("through_plate.cam").unwrap();
     let front_s = front.to_string_lossy().to_string();
     let given = view::ImportSetup::from_words(["x.step", &format!("given={front_s}")].into_iter());
@@ -6851,7 +6851,9 @@ fn test_the_import_command_is_judged_before_it_runs() {
     assert_eq!(turned.given_args(&dir).unwrap(), ["--given", &front_s, "--blank", "Box(w=90, l=50, h=12, x=-45, y=-25, z=0)"]);
     let (_, args) = import_command(&sidecar, &step, &dir, &turned).unwrap();
     assert_eq!(&args[4..], ["--up", "z-", "--origin", "mid,mid,max", "--given", &front_s, "--blank", "Box(w=90, l=50, h=12, x=-45, y=-25, z=0)"]);
-    assert!(view::ImportSetup { up: Some("x+".into()), given: front_s.clone(), ..Default::default() }.given_args(&dir).unwrap_err().contains("quarter turn"));
+    // A quarter turn swaps the box's sides: x up, the 90 stands and the 12 lies along x.
+    let side = view::ImportSetup { up: Some("x+".into()), given: front_s.clone(), ..Default::default() };
+    assert_eq!(side.given_args(&dir).unwrap(), ["--given", &front_s, "--blank", "Box(w=12, l=50, h=90, x=-12, y=-25, z=45)"]);
     // The earlier program's zero, from its import's report, goes to the
     // sidecar on its flag's own word: a point that opens with a minus sign
     // (-0 at a blank's middle) would be read as a flag standing alone. The
