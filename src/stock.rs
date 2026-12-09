@@ -1890,6 +1890,53 @@ pub fn earlier_air_beyond(p: &Part, a: Pt, b: Pt, z: f64, tool: &Tool) -> bool {
     true
 }
 
+/// Where a whole tool can stand in the air the earlier program (`given
+/// from`) left, tip on the floor `z`: the body's widest radius, at every
+/// height from the floor to the stock's top. Asked of the stock model point
+/// by point, `BEYOND_STEP_MM` apart, as `earlier_air_beyond` asks it.
+pub struct EarlierStand {
+    earlier: RemainingStock,
+    z: f64,
+    top: f64,
+    widest: f64,
+}
+
+/// `None` without a `given from`, with one the model could not read whole,
+/// or for a floor at the stock's top.
+pub fn earlier_stand(p: &Part, tool: &Tool, z: f64) -> Option<EarlierStand> {
+    let air = given_from_air(p)?;
+    let top = p.stock.z;
+    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_none()) || top - z <= 1e-6 {
+        return None;
+    }
+    let sil = Silhouette::of(tool);
+    // The silhouette is straight between its rungs, so its widest is at one.
+    let widest = sil.rung_heights().into_iter().filter(|h| *h > 0.0 && *h < top - z).chain([0.0, top - z]).map(|h| sil.radius_at(h)).fold(tool.dia / 2.0, f64::max);
+    Some(EarlierStand { earlier: RemainingStock { stock: p.stock.clone(), removals: air.removals.clone(), complete: true, earlier: air.turned.clone() }, z, top, widest })
+}
+
+impl EarlierStand {
+    /// Whether the tool centred on `q` meets no material. The rim is read a
+    /// micron in, so a tool touching the air's edge stands in it.
+    pub fn holds(&self, q: Pt) -> bool {
+        let steps = |span: f64| (span / BEYOND_STEP_MM).ceil().max(1.0) as usize;
+        let rim = self.widest - 1e-3;
+        let (n_h, n_r) = (steps(self.top - self.z), steps(rim));
+        (0..=n_h).all(|kh| {
+            let zq = (self.z + (self.top - self.z) * kh as f64 / n_h as f64).clamp(self.z + CERT_DZ_MM, self.top - CERT_DZ_MM);
+            !self.earlier.material_at(q.x, q.y, zq)
+                && (1..=n_r).all(|kr| {
+                    let rad = rim * kr as f64 / n_r as f64;
+                    let n_a = steps(std::f64::consts::TAU * rad).max(8);
+                    (0..n_a).all(|ka| {
+                        let a = std::f64::consts::TAU * ka as f64 / n_a as f64;
+                        !self.earlier.material_at(q.x + rad * a.pcos(), q.y + rad * a.psin(), zq)
+                    })
+                })
+        })
+    }
+}
+
 /// The sentences for what `given from` could not carry — the one list
 /// `remaining_over`'s `complete`, `untrusted_for`'s reason and the rest
 /// report's "declared model" line all read. Empty without a `given from`.

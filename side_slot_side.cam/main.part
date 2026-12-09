@@ -8,7 +8,8 @@
 # 20 deep. A quarter turn lays the earlier cuts on their side, so the stock
 # model asks them point by point. The slot is drawn to the step's edge and
 # no further: the engine finds air beyond that edge for the whole tool,
-# reads the edge as open and runs the tool out through it.
+# reads the edge as open and runs the tool out through it. The tool goes
+# down out there, in the step's air, and feeds in: no ramp.
 units mm
 feed 400
 plunge 150
