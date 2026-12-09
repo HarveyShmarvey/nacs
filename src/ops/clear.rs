@@ -815,8 +815,10 @@ fn spine_plan_with(p: &Part, op: &Operation, region: &crate::region::Region, ski
     // read to the chord, two shipped goldens on round and profile blanks
     // move, and no golden moves in this phase.
     let slack = if held_z.is_some() { crate::CHORD_TOL_MM } else { 1e-3 };
+    let earlier = crate::stock::earlier_stand(p, tool, region.z);
     let in_air = |q: Pt| {
         (!crate::stock::point_in_polygon(&blank, q.x, q.y) && crate::stock::dist_to_polygon(&blank, q.x, q.y) >= r - slack)
+            || earlier.as_ref().is_some_and(|e| e.holds(q))
             || given_air.iter().any(|piece| crate::stock::point_in_polygon(piece, q.x, q.y) || crate::stock::dist_to_polygon(piece, q.x, q.y) <= crate::pattern::ON_LOOP)
     };
     // The hairline (Phase 31): the floor eroded to a hair under half its
@@ -941,8 +943,12 @@ pub(crate) fn pattern_pass(
     // side, its ramp flags and its shore leads.
     let lenses = crate::stock::given_air_at(p, op, region.z);
     let given_air: Vec<Vec<Pt>> = lenses.iter().flat_map(|l| l.centre.iter().cloned()).collect();
+    // Or where the earlier program (`given from`) left the whole tool air.
+    let earlier = p.tools.get(&op.tool_num).and_then(|t| crate::stock::earlier_stand(p, t, region.z));
+    let in_earlier = |q: Pt| earlier.as_ref().is_some_and(|e| e.holds(q));
     let in_air = |q: Pt| {
         (!crate::stock::point_in_polygon(&blank, q.x, q.y) && crate::stock::dist_to_polygon(&blank, q.x, q.y) >= r - 1e-3)
+            || in_earlier(q)
             || given_air.iter().any(|piece| crate::stock::point_in_polygon(piece, q.x, q.y) || crate::stock::dist_to_polygon(piece, q.x, q.y) <= crate::pattern::ON_LOOP)
     };
     let spine = pattern == crate::parse::Pattern::Spine;
@@ -1057,7 +1063,7 @@ pub(crate) fn pattern_pass(
         let mut names: Vec<String> = plan_chains
             .iter()
             .filter(|ch| !ch.ramp && !ch.pts.is_empty())
-            .filter_map(|ch| lenses.iter().find(|l| l.centre.iter().any(|piece| crate::stock::point_in_polygon(piece, ch.pts[0].x, ch.pts[0].y) || crate::stock::dist_to_polygon(piece, ch.pts[0].x, ch.pts[0].y) <= crate::pattern::ON_LOOP)).map(|l| l.void.clone()))
+            .filter_map(|ch| lenses.iter().find(|l| l.centre.iter().any(|piece| crate::stock::point_in_polygon(piece, ch.pts[0].x, ch.pts[0].y) || crate::stock::dist_to_polygon(piece, ch.pts[0].x, ch.pts[0].y) <= crate::pattern::ON_LOOP)).map(|l| l.void.clone()).or_else(|| in_earlier(ch.pts[0]).then(|| EARLIER_AIR.to_string())))
             .collect();
         names.sort();
         names.dedup();
@@ -1080,6 +1086,9 @@ pub(crate) fn pattern_pass(
         if in_air_start {
             if let Some(l) = lenses.iter().find(|l| l.centre.iter().any(|piece| crate::stock::point_in_polygon(piece, q.x, q.y) || crate::stock::dist_to_polygon(piece, q.x, q.y) <= crate::pattern::ON_LOOP)) {
                 return format!("(plunge: in the given air of {})", l.void);
+            }
+            if in_earlier(q) {
+                return format!("(plunge: in the air {EARLIER_AIR} left)");
             }
             return "(plunge: in air outside the blank)".to_string();
         }
@@ -1458,8 +1467,9 @@ fn region_pocket_family(
         .into_iter()
         .flat_map(|l| l.centre.into_iter().map(move |c| (l.void.clone(), c)))
         .collect();
-    if region.open_edges() > 0 || !given.is_empty() {
-        let used = lead_in_from_air(op, &mut out, &crate::region::blank_of(p), &given, flat.last().map(Vec::as_slice).unwrap_or(&[]), r)?;
+    let earlier = p.tools.get(&op.tool_num).and_then(|t| crate::stock::earlier_stand(p, t, region.z));
+    if region.open_edges() > 0 || !given.is_empty() || earlier.is_some() {
+        let used = lead_in_from_air(op, &mut out, &crate::region::blank_of(p), &given, earlier.as_ref(), flat.last().map(Vec::as_slice).unwrap_or(&[]), r)?;
         if !used.is_empty() {
             out.entered.push(format!("(entered from given air: {})", used.join(", ")));
         } else if !given.is_empty() && out.ramps.contains(&Entry::Ramp) {
@@ -1470,6 +1480,9 @@ fn region_pocket_family(
     }
     Ok(out)
 }
+
+/// What a sentence calls the air a `given from` program left.
+const EARLIER_AIR: &str = "the earlier program";
 
 /// Every loop that would RAMP takes a side entry instead where air is in
 /// reach (Phase 27 slice 2): plunge outside the blank, where the whole tool is
@@ -1482,11 +1495,13 @@ fn region_pocket_family(
 /// centre pieces the whole body can stand in, by name): a plunge INTO it at
 /// depth, then the same straight lead. No preference between the two airs
 /// — the nearest air point wins, as it always did between two open edges.
+/// `earlier` is a third air, read the same way: where the program before
+/// this one (`given from`) left the whole tool room to stand.
 /// Returns the given voids whose air a loop was entered from, deduplicated,
 /// in the order they were first used.
-fn lead_in_from_air(op: &Operation, family: &mut IslandedFamily, blank: &[Pt], given: &[(String, Vec<Pt>)], outermost: &[Vec<Pt>], r: f64) -> Result<Vec<String>, String> {
+fn lead_in_from_air(op: &Operation, family: &mut IslandedFamily, blank: &[Pt], given: &[(String, Vec<Pt>)], earlier: Option<&crate::stock::EarlierStand>, outermost: &[Vec<Pt>], r: f64) -> Result<Vec<String>, String> {
     let in_blank_air = |q: Pt| !crate::stock::point_in_polygon(blank, q.x, q.y) && crate::stock::dist_to_polygon(blank, q.x, q.y) >= r - 1e-6;
-    let in_given = |q: Pt| given.iter().find(|(_, c)| crate::stock::point_in_polygon(c, q.x, q.y)).map(|(n, _)| n.as_str());
+    let in_given = |q: Pt| given.iter().find(|(_, c)| crate::stock::point_in_polygon(c, q.x, q.y)).map(|(n, _)| n.as_str()).or_else(|| earlier.filter(|e| e.holds(q)).map(|_| EARLIER_AIR));
     let in_air = |q: Pt| in_blank_air(q) || in_given(q).is_some();
     let mut used: Vec<String> = Vec::new();
     let shape = LeadShape::of(op, 2.0 * r);

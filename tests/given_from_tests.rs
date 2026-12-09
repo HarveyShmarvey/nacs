@@ -619,6 +619,14 @@ fn test_a_quarter_turn_reads_the_earlier_cuts_as_air() {
     let walled = scratch("shallow_side", &fs::read_to_string("side_slot_side.cam/main.part").unwrap().replace("../side_slot.cam", &top.to_string_lossy()));
     let walled = load(&walled.to_string_lossy());
     assert_eq!(nacs::region::of(&walled, &walled.operations[0]).unwrap().open_edges(), 0);
+    // The tool goes down in that air and feeds in, where against the
+    // shallow step it ramps into stock. Rows start there the same way.
+    let entries = |p: &nacs::parse::Part| nacs::gcode::program(p).unwrap().lines().filter(|l| l.starts_with("(ramp:") || l.starts_with("(lead: from the air") || l.starts_with("(plunge:")).map(str::to_string).collect::<Vec<_>>();
+    assert!(entries(&side).iter().all(|l| l.starts_with("(lead: from the air at (21.500")) && entries(&side).len() == 2, "{:?}", entries(&side));
+    assert!(entries(&walled).iter().all(|l| l.starts_with("(ramp:")) && !entries(&walled).is_empty(), "{:?}", entries(&walled));
+    let rows = scratch("rows_side", &fs::read_to_string("side_slot_side.cam/main.part").unwrap().replace("../side_slot.cam", &fs::canonicalize("side_slot.cam").unwrap().to_string_lossy()).replace("stepdown=1.5)", "stepdown=1.5, pattern=zigzag)"));
+    let rows = load(&rows.to_string_lossy());
+    assert!(entries(&rows).iter().any(|l| l == "(plunge: in the air the earlier program left)"), "{:?}", entries(&rows));
     // The slot's own removal ends the air it runs out into.
     let after = stock::remaining_after(&side, 1);
     assert!(!after.material_at(12.0, 20.0, -1.0) && after.material_at(12.0, 20.0, -4.0));

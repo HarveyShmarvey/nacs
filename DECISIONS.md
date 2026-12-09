@@ -381,7 +381,8 @@ shapes between two heights, so they stay in the earlier frame and the stock
 model asks them point by point: the move check, the swept field and the
 rest report read that air. A floor edge with that air beyond it for the
 whole tool, floor to stock top, is open (sampled a millimetre apart; the
-move check backs it). A plunge there is still a plunge into stock.
+move check backs it). Where that air holds the whole tool, floor to stock
+top, a `Clear` goes down in it and feeds in instead of ramping (2026-12-09).
 
 **One program at several work offsets (2026-11-22).** `work_offset G54
 G55 G56` runs the program at each register, one part in each. Each tool

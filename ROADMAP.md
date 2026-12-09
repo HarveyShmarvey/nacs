@@ -852,8 +852,9 @@ One page. What is built, what is next, and the debts we know about.
    import proposes that setup with the line written.
    A floor edge with the earlier program's air beyond it is open, so a
    slot drawn to that edge runs out through it (either turn).
-   Still open on that part: a plunge into air turned a quarter is still
-   ramped as into stock; the outline under a side setup's top
+   A `Clear` goes down where that air holds the whole tool and feeds in
+   from there, where it ramped as into stock (2026-12-09; either turn).
+   Still open on that part: the outline under a side setup's top
    proposes as a boss though the earlier setup cut it; a chain of setups.
    The stock model does not subtract the end rounds, so the move check
    declines on that `Copy`. Only a `ProfileBoss` is read as standing over
