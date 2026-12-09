@@ -1843,6 +1843,53 @@ pub fn given_from_air(p: &Part) -> Option<&GivenFromAir> {
     p.given_from.as_ref().map(|gf| &gf.air)
 }
 
+/// How far apart the samples of `earlier_air_beyond` stand.
+const BEYOND_STEP_MM: f64 = 1.0;
+
+/// Whether the earlier program (`given from`) left air beyond the edge
+/// `a`→`b` of a CCW boundary for the whole of `tool` to run out into: from
+/// the floor `z` to the stock's top, as far out as the body reaches when the
+/// boundary is pushed a diameter past the edge. Asked of the stock model
+/// point by point, a millimetre apart, which is the only way air turned a
+/// quarter can be asked. A rib thinner than the spacing can slip between
+/// samples; `check_moves` reads the same model at every move and refuses
+/// the pass that would meet it. False without a `given from`, or with one
+/// the model could not read whole.
+pub fn earlier_air_beyond(p: &Part, a: Pt, b: Pt, z: f64, tool: &Tool) -> bool {
+    let Some(air) = given_from_air(p) else { return false };
+    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_none()) {
+        return false;
+    }
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let len = dx.phypot(dy);
+    let top = p.stock.z;
+    if len <= 1e-9 || top - z <= 1e-6 {
+        return false;
+    }
+    let earlier = RemainingStock { stock: p.stock.clone(), removals: air.removals.clone(), complete: true, earlier: air.turned.clone() };
+    // CCW, so the way out is to the right of travel.
+    let (nx, ny) = (dy / len, -dx / len);
+    let sil = Silhouette::of(tool);
+    let steps = |span: f64| (span / BEYOND_STEP_MM).ceil().max(1.0) as usize;
+    let (n_t, n_h) = (steps(len), steps(top - z));
+    for kh in 0..=n_h {
+        let h = (top - z) * kh as f64 / n_h as f64;
+        let zq = (z + h).clamp(z + CERT_DZ_MM, top - CERT_DZ_MM);
+        let reach = tool.dia / 2.0 + sil.radius_at(h).max(tool.dia / 2.0);
+        let n_d = steps(reach);
+        for kt in 0..=n_t {
+            let t = kt as f64 / n_t as f64;
+            for kd in 0..=n_d {
+                let d = (reach * kd as f64 / n_d as f64).max(1e-2);
+                if earlier.material_at(a.x + dx * t + nx * d, a.y + dy * t + ny * d, zq) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
 /// The sentences for what `given from` could not carry — the one list
 /// `remaining_over`'s `complete`, `untrusted_for`'s reason and the rest
 /// report's "declared model" line all read. Empty without a `given from`.

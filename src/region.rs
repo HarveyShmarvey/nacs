@@ -555,7 +555,7 @@ pub fn of(p: &Part, op: &Operation) -> Option<Region> {
     // edge-closer covers only what the two outlines' chordings disagree
     // about, which is bounded by the perimeter times the one geometric
     // tolerance; a bite covers real area.
-    let Judged { edges, closed_by, keep_clear } = judge_edges(p, &op.feature_name, z, &outer, is_face, &on_lens);
+    let Judged { edges, closed_by, keep_clear } = judge_edges(p, &op.feature_name, z, &outer, is_face, &on_lens, p.tools.get(&op.tool_num));
 
     let mut inners: Vec<Inner> = islands_in
         .into_iter()
@@ -644,7 +644,7 @@ struct Judged {
 /// The kind of every edge of a boundary at height `z` under `host` — the one
 /// judgement `of` has made since Phase 27, in a home of its own (Phase 60
 /// slice 1) so a wall trace reads the same kinds a floor does.
-fn judge_edges(p: &Part, host: &str, z: f64, outer: &[Pt], is_face: bool, on_lens: &dyn Fn(Pt) -> bool) -> Judged {
+fn judge_edges(p: &Part, host: &str, z: f64, outer: &[Pt], is_face: bool, on_lens: &dyn Fn(Pt) -> bool, tool: Option<&crate::parse::Tool>) -> Judged {
     let blank = blank_of(p);
     let perimeter: f64 = (0..outer.len()).map(|i| {
         let (a, b) = (outer[i], outer[(i + 1) % outer.len()]);
@@ -688,6 +688,11 @@ fn judge_edges(p: &Part, host: &str, z: f64, outer: &[Pt], is_face: bool, on_len
             } else if let Some(k) = closer(a, b) {
                 closes[k] = true;
                 EdgeKind::Wall
+            } else if tool.is_some_and(|t| crate::stock::earlier_air_beyond(p, a, b, z, t)) {
+                // The program before this one cut the material beyond this
+                // edge away, as deep as this floor and as far out as the
+                // tool runs: nothing stands there, as past the blank.
+                EdgeKind::Open
             } else if is_face {
                 // A face's outline IS the part's silhouette, so what lies
                 // beyond it is scrap the op may overhang — unless a
@@ -718,7 +723,7 @@ pub fn wall_edges(p: &Part, op: &Operation) -> Option<(Vec<Pt>, Vec<EdgeKind>)> 
             // Wholly inside the blank the loop stands as authored — and an
             // edge ON the blank is still judged open, as `of` judges it.
             let outer = clipped_outline(p, points).unwrap_or_else(|| points.clone());
-            let j = judge_edges(p, &op.feature_name, floor, &outer, false, &|_| false);
+            let j = judge_edges(p, &op.feature_name, floor, &outer, false, &|_| false, p.tools.get(&op.tool_num));
             Some((outer, j.edges))
         }
         // A boss (Phase 60 slice 2, fork 2A): its loop is CW with the part

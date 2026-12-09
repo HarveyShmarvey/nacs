@@ -850,9 +850,10 @@ One page. What is built, what is next, and the debts we know about.
    up=x-` (any quarter turn) stands a box blank on its side with the
    earlier cuts as air (`side_slot.cam`, `side_slot_side.cam`), and the
    import proposes that setup with the line written.
-   Still open on that part: air turned a quarter is asked point by point,
-   so a slot that runs out into it keeps the tool's radius at that end
-   unless it is drawn past the edge; the outline under a side setup's top
+   A floor edge with the earlier program's air beyond it is open, so a
+   slot drawn to that edge runs out through it (either turn).
+   Still open on that part: a plunge into air turned a quarter is still
+   ramped as into stock; the outline under a side setup's top
    proposes as a boss though the earlier setup cut it; a chain of setups.
    The stock model does not subtract the end rounds, so the move check
    declines on that `Copy`. Only a `ProfileBoss` is read as standing over
