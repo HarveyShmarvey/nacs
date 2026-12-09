@@ -6,9 +6,9 @@
 # puts this program's zero on the new top face at the block's bottom edge.
 # The step the first program cut is air along this blank's x=20..30 edge,
 # 20 deep. A quarter turn lays the earlier cuts on their side, so the stock
-# model asks them point by point: the move check and the rest report read
-# that air, but an edge is not read as open into it. The slot is drawn 4
-# past the step's edge so the tool runs out of the face on its own.
+# model asks them point by point. The slot is drawn to the step's edge and
+# no further: the engine finds air beyond that edge for the whole tool,
+# reads the edge as open and runs the tool out through it.
 units mm
 feed 400
 plunge 150
@@ -24,8 +24,8 @@ tool T3 Endmill(dia=3.0)
 
 feature Slot ProfilePocket(extent=3.0
     8 18
-    24 18
-    24 22
+    20 18
+    20 22
     8 22
 )
 

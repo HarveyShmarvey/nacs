@@ -608,6 +608,17 @@ fn test_a_quarter_turn_reads_the_earlier_cuts_as_air() {
     assert!(!before.material_at(21.0, 0.0, -19.0), "to its corner");
     assert!(before.material_at(19.0, 20.0, -10.0), "the block under the step's floor stands");
     assert!(before.material_at(25.0, 20.0, -21.0), "and so does the block past the step's wall");
+    // The slot is drawn to the step's edge; the earlier air beyond that
+    // edge opens it, and the 3 mm tool's axis runs a radius past it.
+    let region = nacs::region::of(&side, &side.operations[0]).unwrap();
+    assert_eq!(region.open_edges(), 1, "{:?}", region.edges);
+    assert!(golden_of("side_slot_side").contains("X21.500"));
+    // A shallower step leaves material beside the slot's end: a wall again.
+    let shallow = fs::read_to_string("side_slot.cam/main.part").unwrap().replace("extent=10.0", "extent=1.0").replace("stepdown=5.0", "stepdown=1.0");
+    let top = scratch("shallow_top", &shallow);
+    let walled = scratch("shallow_side", &fs::read_to_string("side_slot_side.cam/main.part").unwrap().replace("../side_slot.cam", &top.to_string_lossy()));
+    let walled = load(&walled.to_string_lossy());
+    assert_eq!(nacs::region::of(&walled, &walled.operations[0]).unwrap().open_edges(), 0);
     // The slot's own removal ends the air it runs out into.
     let after = stock::remaining_after(&side, 1);
     assert!(!after.material_at(12.0, 20.0, -1.0) && after.material_at(12.0, 20.0, -4.0));
@@ -619,6 +630,10 @@ fn test_a_quarter_turn_reads_the_earlier_cuts_as_air() {
     let line = report.lines().find(|l| l.starts_with("standing material:")).unwrap();
     let mm3: f64 = line.split("(~").nth(1).unwrap().split(' ').next().unwrap().parse().unwrap();
     assert!(mm3 > 67_000.0 && mm3 < 69_500.0, "{line}");
+}
+
+fn golden_of(name: &str) -> String {
+    fs::read_to_string(format!("tests/{name}.golden.gcode")).unwrap()
 }
 
 /// Each of the six turns undoes itself through `turn_back`, carries its

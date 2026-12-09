@@ -379,8 +379,9 @@ words: the named axis of the earlier program points up here. Only a `Box`
 blank turns a quarter. The earlier cuts, laid on their side, are no longer
 shapes between two heights, so they stay in the earlier frame and the stock
 model asks them point by point: the move check, the swept field and the
-rest report read that air. What reads a plan shape does not: an edge is not
-open into it, and a plunge there is a plunge into stock.
+rest report read that air. A floor edge with that air beyond it for the
+whole tool, floor to stock top, is open (sampled a millimetre apart; the
+move check backs it). A plunge there is still a plunge into stock.
 
 **One program at several work offsets (2026-11-22).** `work_offset G54
 G55 G56` runs the program at each register, one part in each. Each tool

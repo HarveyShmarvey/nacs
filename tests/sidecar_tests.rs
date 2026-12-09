@@ -2554,7 +2554,9 @@ run Clear(tool=T3, profile=F12_Pocket, stepover=1.0, stepdown=1.5)
         Ok(p) => p,
         Err(parse::LoadError::Io(e)) | Err(parse::LoadError::Parse(e)) => panic!("the proposed side setup must load: {e}"),
     };
-    assert!(gcode::program(&p).unwrap().contains("Z-3.000"));
+    let program = gcode::program(&p).unwrap();
+    // The proposed slot ends at the step's edge, which the earlier air opens.
+    assert!(program.contains("Z-3.000") && program.contains("(open edges: 1 of 4"), "{program}");
     // The step the earlier program cut, in this frame: air beside the slot's end.
     assert!(!nacs::stock::remaining_before(&p, 0).material_at(25.0, 21.0, -10.0));
     let out = Command::new(VENV_PYTHON).args(["sidecar/import_stock.py", "tests/fixtures/side_slot.step", "--up", "x-", "--given", "../f.cam", "--blank", "Cylinder(dia=122, h=31, x=0, y=0, z=0)", "-o"]).arg(outdir.join("refused")).output().unwrap();
