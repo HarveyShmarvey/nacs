@@ -237,12 +237,58 @@ fn test_the_statement_s_own_refusals() {
     assert!(e.contains("does not stand on its own"), "{e}");
 }
 
+/// A chain of setups: each program names the one before it, and the air of
+/// every program further back is carried. `side_slot_end.cam` is the third
+/// of its chain, turned a quarter twice: the first program's step and the
+/// second's slot are both air there, and the step opens the notch's edge.
 #[test]
-fn test_a_chain_of_setups_refuses() {
+fn test_a_chain_of_setups_carries_every_earlier_cut() {
+    let end = load("side_slot_end.cam");
+    assert_eq!(nacs::gcode::program(&end).unwrap().trim(), golden_of("side_slot_end").trim());
+    let air = stock::given_from_air(&end).unwrap();
+    assert!(air.declined.is_empty() && air.carried == 2 && air.turned.len() == 2, "{air:?}");
+    let before = stock::remaining_before(&end, 0);
+    assert!(before.complete);
+    assert!(!before.material_at(25.0, 50.0, -20.0), "the first program's step is air");
+    assert!(before.material_at(25.0, 30.0, -20.0), "and the block beside it stands");
+    assert!(!before.material_at(12.0, 59.0, -21.0), "the second program's slot is air");
+    assert!(before.material_at(12.0, 59.0, -25.0), "and the block beside it stands");
+    assert_eq!(nacs::region::of(&end, &end.operations[0]).unwrap().open_edges(), 1);
+    let report = vox::rest_report(&end, Some(0.5)).unwrap();
+    assert!(report.contains("swept field: complete") && report.contains("declared model: complete"), "{report}");
+    assert!(report.contains("forgotten (declared removed, never swept): none") && report.contains("violated (declared part, swept anyway): none"), "{report}");
+
+    // Turned over twice the plate is the front again: wherever the front
+    // program cut, the third program starts in air.
     let back = fs::canonicalize("through_plate_back.cam").unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
-    let dir = scratch("chain", &format!("{HEAD}given from {back} up=z-\nstock Box(w=90, l=50, h=12, x=-45, y=-25, z=12)\n"));
-    let e = load_err(&dir.to_string_lossy());
-    assert!(e.contains("a chain of setups (a third setup) is not in the phase"), "{e}");
+    let third = load(&scratch("chain", &format!("{HEAD}given from {back} up=z-\nstock Box(w=90, l=50, h=12, x=-45, y=-25, z=12)\n")).to_string_lossy());
+    let air = stock::given_from_air(&third).unwrap();
+    assert!(air.declined.is_empty() && air.carried > 0 && air.turned.is_empty(), "{air:?}");
+    let front = load("through_plate.cam");
+    let (cut, start) = (stock::remaining_after(&front, front.operations.len() - 1), stock::remaining_before(&third, 0));
+    let mut seen = 0;
+    for ix in 0..45 {
+        for iy in 0..25 {
+            for iz in 0..6 {
+                let (x, y, z) = (-44.0 + 2.0 * ix as f64, -24.0 + 2.0 * iy as f64, 1.0 + 2.0 * iz as f64);
+                if !cut.material_at(x, y, z) {
+                    seen += 1;
+                    assert!(!start.material_at(x, y, z), "the front cut ({x}, {y}, {z})");
+                }
+            }
+        }
+    }
+    assert!(seen > 0);
+}
+
+/// A chain that comes back round to a project still loading refuses.
+#[test]
+fn test_a_chain_that_comes_round_refuses() {
+    let a = scratch("round_a", "");
+    let b = scratch("round_b", &format!("{HEAD}given from {} up=z-\nstock Box(w=10, l=10, h=10, x=0, y=-10, z=10)\n", a.to_string_lossy()));
+    fs::write(a.join("main.part"), format!("{HEAD}given from {} up=z-\nstock Box(w=10, l=10, h=10, x=0, y=0, z=0)\n", b.to_string_lossy())).unwrap();
+    let e = load_err(&a.to_string_lossy());
+    assert!(e.contains("comes back round"), "{e}");
 }
 
 #[test]

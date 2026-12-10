@@ -1,0 +1,32 @@
+# side_slot_end.cam — the THIRD of the chain: `side_slot_side.cam`'s block
+# turned once more, its -y face up, and a notch cut in that face.
+#
+# `given from ../side_slot_side.cam up=y-` names only the program directly
+# before this one. That program says `given from ../side_slot.cam` itself,
+# and the stock model follows the chain: the step the first program cut and
+# the slot the second cut are both air here. The step is air along this
+# blank's x=20..30 edge from y=41 to y=61, all the way down. The notch is
+# drawn to that edge, the engine reads the edge as open, and the tool goes
+# down out in the step's air and starts its rows there.
+units mm
+feed 400
+plunge 150
+rapid_z 5
+clearance_z 25
+spindle 6000
+
+given from ../side_slot_side.cam up=y- at=0,61,-1
+
+stock Box(w=30, l=61, h=42, x=0, y=0, z=0)
+
+tool T3 Endmill(dia=3.0)
+
+feature Notch ProfilePocket(extent=4.0
+    12 46
+    20 46
+    20 54
+    12 54
+)
+
+run Clear(tool=T3, profile=Notch, stepover=1.0, stepdown=2.0, pattern=zigzag)
+run Side(tool=T3, surface=Notch)

@@ -554,27 +554,28 @@ pub struct RemainingStock {
     /// which case this model over-states material and no consumer may read it.
     /// Total accounting: the gap is reported, never absorbed.
     pub complete: bool,
-    /// The air of an earlier program turned a quarter (`given from …
+    /// The air of earlier programs turned a quarter (`given from …
     /// up=x+`), which no removal of this frame can state: asked point by
-    /// point, the point turned back. Only `material_at` reads it; a reader
-    /// of `removals` (an open edge, a place a body can stand) does not see
-    /// it and takes that air for material.
-    pub earlier: Option<std::sync::Arc<TurnedAir>>,
+    /// point, the point turned back. One entry per earlier frame in a chain
+    /// of setups. Only `material_at` reads it; a reader of `removals` (a
+    /// lens, a drawing) does not see it and takes that air for material.
+    pub earlier: Vec<std::sync::Arc<TurnedAir>>,
 }
 
-/// An earlier program's removals in ITS frame, with the turn and the move
-/// that carry its points into this one.
+/// An earlier program's removals in ITS frame, over its own stock, with the
+/// turns and moves that carry its points into this one: `steps` is each
+/// `given from` line's `up=` and `at=` on the way back, nearest first.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TurnedAir {
     pub removals: Vec<Removal>,
-    pub up: UpAxis,
-    pub at: [f64; 3],
+    pub stock: Stock,
+    pub steps: Vec<(UpAxis, [f64; 3])>,
 }
 
 impl TurnedAir {
     /// A point of this program in the earlier program's frame.
     pub fn back(&self, q: [f64; 3]) -> [f64; 3] {
-        self.up.turn_back([q[0] - self.at[0], q[1] - self.at[1], q[2] - self.at[2]])
+        self.steps.iter().fold(q, |q, (up, at)| up.turn_back([q[0] - at[0], q[1] - at[1], q[2] - at[2]]))
     }
 
     pub fn removes(&self, x: f64, y: f64, z: f64, slack: f64) -> bool {
@@ -612,7 +613,7 @@ impl RemainingStock {
         if !in_blank {
             return false;
         }
-        !self.removals.iter().any(|r| r.removes(x, y, z, slack)) && !self.earlier.as_ref().is_some_and(|e| e.removes(x, y, z, slack))
+        !self.removals.iter().any(|r| r.removes(x, y, z, slack)) && !self.earlier.iter().any(|e| e.removes(x, y, z, slack))
     }
 }
 
@@ -1457,7 +1458,7 @@ fn remaining_over(p: &Part, n_ops: usize) -> RemainingStock {
             None => complete = false,
         }
     }
-    RemainingStock { stock: p.stock.clone(), removals, complete, earlier: given_from_air(p).and_then(|a| a.turned.clone()) }
+    RemainingStock { stock: p.stock.clone(), removals, complete, earlier: given_from_air(p).map_or_else(Vec::new, |a| a.turned.clone()) }
 }
 
 /// How far, in plan, a given tilted bore's section may drift across one slab
@@ -1771,8 +1772,12 @@ pub struct GivenFromAir {
     pub declined: Vec<String>,
     /// For a quarter turn, the same removals left in the earlier frame:
     /// `removals` is then empty, and the stock model asks these point by
-    /// point (`RemainingStock::earlier`).
-    pub turned: Option<std::sync::Arc<TurnedAir>>,
+    /// point (`RemainingStock::earlier`). In a chain of setups, one entry
+    /// more for each frame further back that some turn laid on its side.
+    pub turned: Vec<std::sync::Arc<TurnedAir>>,
+    /// How many of the removals came from further back than the earlier
+    /// program: what its own `given from` handed it, carried on.
+    pub carried: usize,
 }
 
 /// The earlier program's air (Phase 48 slice 1): every removal its OWN ops
@@ -1780,8 +1785,10 @@ pub struct GivenFromAir {
 /// the same home every reader of a program's removals uses. Not its
 /// `given`s: a void the earlier program was told about was cut on another
 /// setup, which may be this one, and air claimed here for a hole this
-/// program is about to cut would bless a plunge into steel. Not its
-/// `given from` either: a chain refuses at parse.
+/// program is about to cut would bless a plunge into steel. Its own `given
+/// from` IS carried (a chain of setups): the air it was handed is air of
+/// its frame like its own cuts, and turns with them; what was already
+/// held in a frame further back stays there with one more turn to undo.
 ///
 /// Derived ONCE, when `given from` loads, and held in `parse::GivenFrom`
 /// beside the earlier `Part` it is derived from (slice 6, ruling 2 of
@@ -1829,11 +1836,32 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
             ops_read += 1;
         }
     }
-    if up.quarter() {
-        let turned = Some(std::sync::Arc::new(TurnedAir { removals, up, at }));
-        return GivenFromAir { removals: Vec::new(), ops_read, declined, turned };
+    let mut turned = Vec::new();
+    let mut carried = 0;
+    if let Some(back) = &earlier.given_from {
+        carried = back.air.removals.len() + back.air.turned.iter().map(|t| t.removals.len()).sum::<usize>();
+        declined.extend(back.air.declined.iter().cloned());
+        for r in &back.air.removals {
+            if up.quarter() {
+                removals.push(r.clone());
+                continue;
+            }
+            match turn_removal(r, up) {
+                Ok(t) => removals.push(shift_removal(&t, at)),
+                Err(why) => declined.push(format!("a removal {} was given from {} — {}", project, back.project, why)),
+            }
+        }
+        for t in &back.air.turned {
+            let mut steps = vec![(up, at)];
+            steps.extend(t.steps.iter().copied());
+            turned.push(std::sync::Arc::new(TurnedAir { removals: t.removals.clone(), stock: t.stock.clone(), steps }));
+        }
     }
-    GivenFromAir { removals, ops_read, declined, turned: None }
+    if up.quarter() {
+        turned.insert(0, std::sync::Arc::new(TurnedAir { removals, stock: earlier.stock.clone(), steps: vec![(up, at)] }));
+        return GivenFromAir { removals: Vec::new(), ops_read, declined, turned, carried };
+    }
+    GivenFromAir { removals, ops_read, declined, turned, carried }
 }
 
 /// What the program before this one left as air, as `given from` holds
@@ -1857,7 +1885,7 @@ const BEYOND_STEP_MM: f64 = 1.0;
 /// the model could not read whole.
 pub fn earlier_air_beyond(p: &Part, a: Pt, b: Pt, z: f64, tool: &Tool) -> bool {
     let Some(air) = given_from_air(p) else { return false };
-    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_none()) {
+    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_empty()) {
         return false;
     }
     let (dx, dy) = (b.x - a.x, b.y - a.y);
@@ -1906,7 +1934,7 @@ pub struct EarlierStand {
 pub fn earlier_stand(p: &Part, tool: &Tool, z: f64) -> Option<EarlierStand> {
     let air = given_from_air(p)?;
     let top = p.stock.z;
-    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_none()) || top - z <= 1e-6 {
+    if !air.declined.is_empty() || (air.removals.is_empty() && air.turned.is_empty()) || top - z <= 1e-6 {
         return None;
     }
     let sil = Silhouette::of(tool);
@@ -2127,7 +2155,7 @@ pub fn given_from_findings(p: &Part) -> Vec<crate::parse::Finding> {
     // The reverse: a turned removal whose top is this face, judged at its
     // rims' centroid a hair under the face, against what this program's
     // own givens subtract.
-    let named = RemainingStock { stock: p.stock.clone(), removals: p.given.iter().filter_map(|n| p.features.get(n)).filter_map(|f| given_removal(p, f)).flatten().collect(), complete: true, earlier: None };
+    let named = RemainingStock { stock: p.stock.clone(), removals: p.given.iter().filter_map(|n| p.features.get(n)).filter_map(|f| given_removal(p, f)).flatten().collect(), complete: true, earlier: Vec::new() };
     let top = p.stock.z;
     // Once per earlier FEATURE, at its first op that reaches: a bore the
     // earlier program cleared and then wall-finished is one void here.

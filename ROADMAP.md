@@ -857,7 +857,10 @@ One page. What is built, what is next, and the debts we know about.
    An outline that runs to the model's bottom is no longer proposed as a
    boss on a second setup: it was the earlier setup's, and its walls are
    residue (`outline_given`, 2026-12-09). The import does not check that
-   the earlier program cut it. Still open on that part: a chain of setups.
+   the earlier program cut it.
+   A chain of setups (2026-12-10): a project named by `given from` may
+   say `given from` itself, and the stock model carries every earlier
+   program's cuts (`side_slot_end.cam`, the third of its chain).
    The stock model does not subtract the end rounds, so the move check
    declines on that `Copy`. Only a `ProfileBoss` is read as standing over
    another; a saw and a keyseat cutter would be further kind words for the

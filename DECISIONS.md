@@ -384,6 +384,14 @@ whole tool, floor to stock top, is open (sampled a millimetre apart; the
 move check backs it). Where that air holds the whole tool, floor to stock
 top, a `Clear` goes down in it and feeds in instead of ramping (2026-12-09).
 
+**A chain of setups (2026-12-10).** A project named by `given from` may
+say `given from` itself: a third setup names the second, the second the
+first, and so on. Each line still names only the program directly before
+it. The stock model carries every earlier program's cuts through each turn
+in between; cuts a quarter turn laid on their side stay in their own frame
+and are asked point by point. An earlier program's named `given` voids are
+still not carried. A chain that comes back round to itself is refused.
+
 **One program at several work offsets (2026-11-22).** `work_offset G54
 G55 G56` runs the program at each register, one part in each. Each tool
 cuts every part before the next tool change: the ops between two tool

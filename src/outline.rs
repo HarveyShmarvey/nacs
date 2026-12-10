@@ -290,13 +290,17 @@ fn given_from_lines(p: &Part) -> Vec<String> {
     };
     let turn = gf.up.says();
     let mut out = vec![format!(
-        "given from {} up={}{}: {} removal(s) from {} of its {} op(s), {} — air at prefix 0{}",
+        "given from {} up={}{}: {} removal(s) from {} of its {} op(s){}, {} — air at prefix 0{}",
         gf.project,
         gf.up.word(),
         crate::stock::at_word(gf.at),
-        air.removals.len() + air.turned.as_ref().map_or(0, |t| t.removals.len()),
+        air.removals.len() + air.turned.iter().map(|t| t.removals.len()).sum::<usize>() - air.carried,
         air.ops_read,
         gf.part.operations.len(),
+        match &gf.part.given_from {
+            Some(back) => format!(" and {} more it was given from {}", air.carried, back.project),
+            None => String::new(),
+        },
         turn,
         if air.declined.is_empty() { "" } else { "; the model is INCOMPLETE for what follows" }
     )];
