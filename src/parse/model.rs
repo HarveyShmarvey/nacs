@@ -1808,14 +1808,13 @@ pub struct GivenFrom {
     pub air: crate::stock::GivenFromAir,
 }
 
-// How deep in `given from` the parser is: 0 for the program the user named,
-// 1 while the earlier project loads. A chain — the earlier project itself
-// saying `given from` — refuses at parse (DECISIONS.md → "Phase 48 slice
-// 1…": a third setup is not in the phase, and a cycle A→B→A would otherwise
-// load forever). A thread-local because `parse_into`'s signature is the
-// grammar's one entry and gains no argument for a guard.
+// The projects a chain of `given from` lines is loading, outermost first:
+// each program names the one cut before it, and one that names a project
+// already here (A→B→A) would load forever, so it refuses at parse. A
+// thread-local because `parse_into`'s signature is the grammar's one entry
+// and gains no argument for a guard.
 thread_local! {
-    pub(super) static GIVEN_FROM_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(super) static GIVEN_FROM_STACK: std::cell::RefCell<Vec<std::path::PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The blank's plan footprint, the one home (Phase 46 slice 1): a Box's four

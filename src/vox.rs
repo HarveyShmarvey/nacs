@@ -744,7 +744,7 @@ pub struct VoxField {
     /// The air of an earlier program turned a quarter: its columns in ITS
     /// frame, measured from a point turned back. A turn keeps distances, so
     /// the composite stays 1-Lipschitz.
-    earlier_air: Option<(Vec<AirColumn>, std::sync::Arc<crate::stock::TurnedAir>)>,
+    earlier_air: Vec<(Vec<AirColumn>, std::sync::Arc<crate::stock::TurnedAir>)>,
     stock: Stock,
     /// How many leading ops this field has stamped: the field is the stock as
     /// it stands BEFORE op `prefix_ops` (0 = the untouched stock, the op
@@ -851,10 +851,11 @@ impl VoxField {
             fnv1a(&mut input_hash, &(b as u64 + 1).to_le_bytes());
         }
         let (prefix_air, mut air_reasons) = prefix_air_columns(p);
-        let earlier_air = earlier_air_columns(p).map(|(columns, reasons, turned)| {
+        let mut earlier_air = Vec::new();
+        for (columns, reasons, turned) in earlier_air_columns(p) {
             air_reasons.extend(reasons);
-            (columns, turned)
-        });
+            earlier_air.push((columns, turned));
+        }
         // Air at prefix 0 the field cannot measure is a gap before any op:
         // it goes first, and it is a reason like any stamp's (slice 5).
         incomplete_reasons.splice(0..0, air_reasons);
@@ -863,7 +864,7 @@ impl VoxField {
         // side, turned over, is a cavity under this top (Phase 48 slice 1).
         let upward_closed = stamps.iter().all(|s| s.sil.cutting_top().is_none())
             && prefix_air.iter().all(|c| c.z_hi >= s.z - PATH_EPS)
-            && earlier_air.is_none();
+            && earlier_air.is_empty();
 
         let mut field = VoxField {
             origin: [s.x, s.y, s.z - s.h],
@@ -932,7 +933,7 @@ impl VoxField {
         if let Some(air) = self.prefix_air.as_deref() {
             f = f.max(-prefix_air_sdf(air, px, py, pz, self.tau));
         }
-        if let Some((air, turned)) = &self.earlier_air {
+        for (air, turned) in &self.earlier_air {
             let [u, v, w] = turned.back([px, py, pz]);
             f = f.max(-prefix_air_sdf(air, u, v, w, self.tau));
         }
@@ -2106,11 +2107,17 @@ fn prefix_air_columns(p: &Part) -> (Vec<AirColumn>, Vec<String>) {
 
 /// The same for an earlier program turned a quarter (`given from … up=x+`):
 /// its removals as columns of ITS frame, over its own stock, with the turn
-/// that carries a point back to them. `None` without such a line.
-fn earlier_air_columns(p: &Part) -> Option<(Vec<AirColumn>, Vec<String>, std::sync::Arc<crate::stock::TurnedAir>)> {
-    let turned = crate::stock::given_from_air(p)?.turned.clone()?;
-    let (columns, reasons) = air_columns(&turned.removals, &p.given_from.as_ref()?.part.stock);
-    Some((columns, reasons, turned))
+/// that carries a point back to them: one entry per such frame in a chain
+/// of setups, none without such a line.
+fn earlier_air_columns(p: &Part) -> Vec<(Vec<AirColumn>, Vec<String>, std::sync::Arc<crate::stock::TurnedAir>)> {
+    let Some(air) = crate::stock::given_from_air(p) else { return Vec::new() };
+    air.turned
+        .iter()
+        .map(|turned| {
+            let (columns, reasons) = air_columns(&turned.removals, &turned.stock);
+            (columns, reasons, turned.clone())
+        })
+        .collect()
 }
 
 fn air_columns(removals: &[crate::stock::Removal], stock: &crate::parse::Stock) -> (Vec<AirColumn>, Vec<String>) {
@@ -2327,10 +2334,12 @@ fn input_hash(p: &Part, cell_mm: f64, emissions: &[gcode::OpEmission], op_idx: u
     let (mut air, mut air_reasons) = prefix_air_columns(p);
     // An earlier program turned a quarter: its columns, after the turn's
     // word and its move, which say where they stand in this frame.
-    if let Some((columns, reasons, turned)) = earlier_air_columns(p) {
-        fnv1a(&mut h, turned.up.word().as_bytes());
-        for v in turned.at {
-            fnv1a(&mut h, &v.to_bits().to_le_bytes());
+    for (columns, reasons, turned) in earlier_air_columns(p) {
+        for (up, at) in &turned.steps {
+            fnv1a(&mut h, up.word().as_bytes());
+            for v in at {
+                fnv1a(&mut h, &v.to_bits().to_le_bytes());
+            }
         }
         fnv1a(&mut h, &(air.len() as u64).to_le_bytes());
         air.extend(columns);
@@ -2544,7 +2553,7 @@ impl VoxField {
             root,
             stamps: None,
             prefix_air: None,
-            earlier_air: None,
+            earlier_air: Vec::new(),
             stock: Stock {
                 shape: if sv[6] > 0.5 { StockShape::Cylinder { dia: sv[7] } } else { StockShape::Box },
                 w: sv[0],

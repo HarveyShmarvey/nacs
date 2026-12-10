@@ -2336,13 +2336,7 @@ pub fn parse_into(src: &str, p: &mut Part, base_dir: Option<&std::path::Path>) -
                 if let Some(from) = rest.trim().strip_prefix("from ").or((rest.trim() == "from").then_some("")) {
                     if p.given_from.is_some() {
                         return Err(format!(
-                            "line {}: given from is declared twice — one program before this one; a chain of setups is not in the phase",
-                            lineno + 1
-                        ));
-                    }
-                    if GIVEN_FROM_DEPTH.with(|d| d.get()) > 0 {
-                        return Err(format!(
-                            "line {}: this project itself says `given from` — a chain of setups (a third setup) is not in the phase; only the program directly before this one is read",
+                            "line {}: given from is declared twice — one program stands directly before this one; a chain of setups is each program naming the one before it",
                             lineno + 1
                         ));
                     }
@@ -2397,9 +2391,20 @@ pub fn parse_into(src: &str, p: &mut Part, base_dir: Option<&std::path::Path>) -
                             lineno + 1, project
                         ));
                     }
-                    GIVEN_FROM_DEPTH.with(|d| d.set(d.get() + 1));
+                    // A chain of setups loads each program before the last;
+                    // one that comes round to a project still loading would
+                    // never end.
+                    let key = std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+                    let here = base_dir.and_then(|b| std::fs::canonicalize(b).ok());
+                    if here.as_ref() == Some(&key) || GIVEN_FROM_STACK.with(|s| s.borrow().contains(&key)) {
+                        return Err(format!(
+                            "line {}: given from '{}': the chain of setups comes back round to this project — each program is given from the one cut before it",
+                            lineno + 1, project
+                        ));
+                    }
+                    GIVEN_FROM_STACK.with(|s| s.borrow_mut().push(key));
                     let loaded = load_project(&resolved.to_string_lossy());
-                    GIVEN_FROM_DEPTH.with(|d| d.set(d.get() - 1));
+                    GIVEN_FROM_STACK.with(|s| s.borrow_mut().pop());
                     let part = match loaded {
                         Ok(part) => part,
                         Err(LoadError::Io(e)) | Err(LoadError::Parse(e)) => {
