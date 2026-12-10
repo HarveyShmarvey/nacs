@@ -348,9 +348,29 @@ def withdraw_rim_for_given(solid, faces, member_of, given):
     the earlier program's cuts are air here (`given from`), and what it
     left of the blank's skin stands as it left it. A whole-height boss the
     outer-profile pass made of that face is withdrawn, and the face lands in
-    the residue by name. Returns {face: residue}."""
+    the residue by name. So does a prism's whole-plan outline, wall by wall.
+    Returns {face: residue}."""
     notes = {}
-    hit = plan_bounding_cylinder(faces, solid.BoundingBox())
+    bb = solid.BoundingBox()
+    # The same for a prism: an outer profile whose walls run to the model's
+    # bottom is the part's outline, which no cutter follows to the table
+    # from this side. One that stops on a floor higher up is still proposed.
+    for g in list({id(g): g for g in member_of.values()}.values()):
+        loop = g.get("loop")
+        if not loop or g.get("overhang") or abs(g["z_base"] - bb.zmin) > FIT_TOL:
+            continue
+        for m in g["members"]:
+            member_of.pop(m, None)
+            notes[m] = residue(
+                code="outline_given", row="2.2",
+                reason=f"wall of the outline under top cap F{g['cap']}, which runs to "
+                       f"the model's bottom, on a blank given "
+                       f"from {given}: the earlier program's blank turned, whose cuts "
+                       "are air here, so the outline was that setup's to bring to size "
+                       "and stands as it left it; nothing to propose from this side. "
+                       "Skin it left on a wall is a Side to add to that program",
+                refs=[f"F{g['cap']}"])
+    hit = plan_bounding_cylinder(faces, bb)
     if hit is None:
         return notes
     i = hit[3]

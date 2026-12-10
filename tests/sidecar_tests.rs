@@ -2537,6 +2537,10 @@ given from {top} up=x- at=30.0,1.0,0.0
     8.0 23.0
 )";
     assert!(part.contains(slot), "{part}");
+    // The block's outline runs to the table from here: the earlier setup's,
+    // so its walls are residue and no boss is proposed.
+    let report = fs::read_to_string(outdir.join("report.json")).unwrap();
+    assert!(!part.contains("ProfileBoss") && report.matches("\"code\": \"outline_given\"").count() == 3, "{part}\n{report}");
     let statements: String = stock.lines().filter(|l| !l.starts_with('#')).map(|l| format!("{l}
 ")).collect();
     let main = format!("units mm
