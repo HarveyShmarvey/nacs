@@ -854,8 +854,10 @@ One page. What is built, what is next, and the debts we know about.
    slot drawn to that edge runs out through it (either turn).
    A `Clear` goes down where that air holds the whole tool and feeds in
    from there, where it ramped as into stock (2026-12-09; either turn).
-   Still open on that part: the outline under a side setup's top
-   proposes as a boss though the earlier setup cut it; a chain of setups.
+   An outline that runs to the model's bottom is no longer proposed as a
+   boss on a second setup: it was the earlier setup's, and its walls are
+   residue (`outline_given`, 2026-12-09). The import does not check that
+   the earlier program cut it. Still open on that part: a chain of setups.
    The stock model does not subtract the end rounds, so the move check
    declines on that `Copy`. Only a `ProfileBoss` is read as standing over
    another; a saw and a keyseat cutter would be further kind words for the

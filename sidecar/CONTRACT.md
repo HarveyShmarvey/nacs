@@ -90,7 +90,10 @@ machine that only the human knows, so they are declared, never guessed:
   above the model's top places the bores as `--allowance` would, and the
   plan-bounding cylinder — the blank's rim — proposes nothing and lands in
   the residue as `rim_given`, the earlier setup's to bring to size; a
-  whole-height boss the outer-profile pass made of it is withdrawn. A model
+  whole-height boss the outer-profile pass made of it is withdrawn. So is
+  a prism's outline: an outer profile whose walls run to the model's bottom
+  proposes nothing and its walls land in the residue as `outline_given`;
+  one that stops on a floor higher up is still proposed. A model
   standing outside the blank on any side is an error naming the side: the
   earlier blank turned over does not hold it, so the turn or the origin
   differs. The report carries `given` and `blank`; the header of
@@ -268,6 +271,7 @@ them:
 | `cylinder_boss_uncapped` | 2.4 | material inside (a boss) with no flat +Z top cap anchoring it |
 | `rim_not_on_bottom` | 2.4 | the plan-bounding cylinder (with `--allowance`) whose full-revolution stretch does not stand on the part bottom — the other setup's rim |
 | `rim_given` | 2.4 | the plan-bounding cylinder on a blank given from the earlier program (`--given`): that setup's rim, standing as it left it |
+| `outline_given` | 2.2 | a wall of an outer profile that runs to the model's bottom, on a blank given from the earlier program (`--given`): that setup's outline, standing as it left it |
 | `cylinder_bore_capped` | no row | a bore whose axis probe above the rim is inside material |
 | `sphere_partial` | no row | partial-revolution sphere (a blend/fillet) |
 | `sphere_concave` | 3.1 | material outside (a bowl cavity) |
