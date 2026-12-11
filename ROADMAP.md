@@ -868,7 +868,7 @@ One page. What is built, what is next, and the debts we know about.
    built: an endmill with a corner radius, which is what leaves a floor
    fillet.
 
-10. **To five axes, with a picture (proposed 2026-12-11, not agreed).** A
+10. **To five axes, with a picture (agreed 2026-12-11; phase A open).** A
     plan to follow and adjust, not a promise. It reverses "Not planned:
     multi-axis" below, the README's non-goal and `DECISIONS.md` "Three
     camps, three axes"; phase C opens by rewriting those, and nothing before
@@ -895,15 +895,17 @@ One page. What is built, what is next, and the debts we know about.
     the picture goes first, small, and each later axis phase ends by being
     seen in it.
 
-    **A. See what is already there (5 slices).** (1) The shaded stock in
+    **A. See what is already there (6 slices).** (1) The shaded stock in
     the shell tests: the harness builds the pass and gets a depth buffer, a
-    shot of it, and the `DECISIONS.md` entry it never had. (2) Paths, edges
+    shot of it, and a line for it in `DECISIONS.md`. (2) Paths, edges
     and the tool hidden or dimmed where the stock covers them; two or three
     variants shot, the user picks. (3) The tool and holder as a solid, from
     the silhouette the checks already read. (4) The part: the sidecar
     writes the whole solid's triangles at import, as a cache beside the
     report and never as project text, and the window draws it shaded. (5)
-    Playback: the move cursor runs on a clock. No new crate; `eframe`
+    The field follows the cursor by adding moves, not by starting over
+    (added by slice A1's measurement). (6) Playback: the move cursor runs
+    on a clock. No new crate; `eframe`
     already carries `wgpu`. Closes on the user stepping the ribbed disc's
     front program in shaded view.
 
@@ -959,10 +961,44 @@ One page. What is built, what is next, and the debts we know about.
     collision by itself (the axis always follows a stated rule and the op
     refuses where the rule fouls), machines without tool-centre-point.
 
+    Slice A1 (2026-12-11): the shaded stock in a shot. The pass drew only
+    in the live window: it leaned on a depth buffer in egui's own pass,
+    which the shell tests' renderer does not have, and the harness never
+    built it. It now draws into a texture of its own, with its own depth
+    buffer and four samples a pixel, and lays that into the frame, so the
+    window and the tests run one code path; a frame whose camera, mesh and
+    colour did not change draws nothing. `tests/shell_tests.rs` shoots the
+    plate with the layer off and on (`target/shots/plate-sim-off.png`,
+    `plate-sim-on.png`) and asserts a lit surface. Measured, debug build,
+    software GPU, the plate at the opening size: the live window's frame
+    was 142 ms with the layer off, 125 ms of it the Review's rows derived
+    again every frame for any project with no import report (they
+    schedule the operations); read once now, the frame is 26 ms, and 31 ms
+    with the stock drawn. The surface itself takes 2.6 s to build for the
+    plate (203,000 triangles) and 7 to 19 s for the larger fixtures, on a
+    worker, whole, at every cursor step: the number playback (slice 5)
+    cannot live with, so a slice before it makes the field follow the
+    cursor by adding moves instead of starting over.
+
+    The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
+    table, so both rotary axes carry the part and the tool stays vertical in
+    the machine. Phases C and D are written for that one machine; which
+    letters its two axes wear, and which tilted-plane and tool-centre-point
+    words its control takes, are read off the control at C4, not assumed.
+
+    Speed is counted in every slice, not at the end (2026-12-11). Each
+    slice entry carries what it measured, and a slice that makes one of
+    these worse says by how much and why: the frame with the slice's layers
+    on (`NACS_FRAME_BENCH` in the window, `NACS_SHELL_BENCH=1` headless);
+    the time from a cursor step to the stock surface for it; the time
+    `--check` takes on the largest fixture. Standing rules: an orbit
+    uploads nothing; a frame whose view did not change draws no 3D; nothing
+    that scales with the part runs on the frame. Budgets are set from the
+    first measurements in slice A1 and written here.
+
     Points where the plan is checked against what was learned: at the end
     of A (is the picture enough to lead from), at C0 (the grammar), at C4
-    (which machine: no rotary word is written until a real controller is
-    named), and at the end of C (whether D is still wanted, and which of
+    (the control's own words), and at the end of C (whether D is still wanted, and which of
     its op families first).
 
 ## Debts

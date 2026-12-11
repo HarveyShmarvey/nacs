@@ -57,7 +57,10 @@ fn open_with(workspace: Workspace) -> Harness<'static, ViewApp> {
     Harness::builder()
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, "plate.cam", None, workspace))
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, "plate.cam", None, workspace)
+    })
 }
 
 fn open() -> Harness<'static, ViewApp> {
@@ -98,7 +101,10 @@ fn open_copy_with(fixture: &str, pixels: bool) -> (Harness<'static, ViewApp>, st
     let p2 = path.clone();
     let b = Harness::builder().with_size(egui::Vec2::new(1200.0, 800.0)).with_max_steps(64);
     let b = if pixels { b.wgpu() } else { b };
-    let h = b.build_eframe(move |_cc| frontend::harness_app(&part, cr, &p2, None, Workspace::default()));
+    let h = b.build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &p2, None, Workspace::default())
+    });
     (h, project)
 }
 
@@ -108,7 +114,10 @@ fn open_sized(workspace: Workspace, size: egui::Vec2) -> Harness<'static, ViewAp
     redirect_config_home();
     let part = nacs::parse::load_project("plate.cam").expect("plate.cam parses");
     let cr = nacs::check_result::check_result(&part);
-    Harness::builder().with_size(size).with_max_steps(64).build_eframe(move |_cc| frontend::harness_app(&part, cr, "plate.cam", None, workspace))
+    Harness::builder().with_size(size).with_max_steps(64).build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, "plate.cam", None, workspace)
+    })
 }
 
 /// The agent's seat (ROADMAP item 3 slice 0): the same harness, on egui's
@@ -123,7 +132,10 @@ fn open_pixels(workspace: Workspace) -> Harness<'static, ViewApp> {
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
         .wgpu()
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, "plate.cam", None, workspace))
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, "plate.cam", None, workspace)
+    })
 }
 
 /// The last frame, written to `target/shots/<name>.png` for the agent to
@@ -1346,7 +1358,10 @@ fn new_stock_on_a_project_not_yet_made_makes_it() {
     let mut h = Harness::builder()
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     // The empty stance's sentence is painted, not a node; what the tree
     // shows is that no stock row stands.
@@ -1436,7 +1451,10 @@ fn import_into_fresh_folder(project_name: &str, fixture: &str, stock_row: &str) 
     let mut h = Harness::builder()
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     let step = std::fs::canonicalize(fixture).unwrap();
     let step = step.to_string_lossy().trim_start_matches("\\\\?\\").to_string();
@@ -2236,7 +2254,10 @@ fn an_assembly_is_imported_once_its_solid_is_named_in_the_field() {
     let mut h = Harness::builder()
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     let step = std::fs::canonicalize("tests/fixtures/assembly_pair.step").unwrap();
     let step = step.to_string_lossy().trim_start_matches("\\\\?\\").to_string();
@@ -2464,7 +2485,10 @@ fn open_path(project: &std::path::Path, workspace: Workspace, pixels: bool) -> H
     let p2 = path.clone();
     let b = Harness::builder().with_size(egui::Vec2::new(1200.0, 800.0)).with_max_steps(64);
     let b = if pixels { b.wgpu() } else { b };
-    b.build_eframe(move |_cc| frontend::harness_app(&part, cr, &p2, None, workspace))
+    b.build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &p2, None, workspace)
+    })
 }
 
 /// The plate under a ⌀2 endmill (ROADMAP item 3 slice 3): the face rowed
@@ -2711,7 +2735,10 @@ fn the_job_guide_leads_from_an_empty_folder_to_a_program() {
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
         .wgpu()
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     // Wait until the guide's heading names `step`, up to two minutes (the
     // import starts the sidecar's Python).
@@ -2928,7 +2955,10 @@ fn the_job_guide_is_shown_folded_or_hidden_by_an_option() {
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
         .wgpu()
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     let title = "Job: step 6 of 7, Operations";
     let pick = |h: &mut Harness<'static, ViewApp>, choice: &str| {
@@ -2982,7 +3012,10 @@ fn the_job_guide_says_what_is_left_uncut_for_want_of_a_tool() {
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
         .wgpu()
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, &path, None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &path, None, Workspace::default())
+    });
     settle(&mut h);
     h.query_all_by_label("Schedule operations").next().expect("the guide's button").click();
     settle(&mut h);
@@ -3046,7 +3079,10 @@ fn a_window_with_no_project_starts_one_beside_the_imported_model() {
         .with_size(egui::Vec2::new(1200.0, 800.0))
         .with_max_steps(64)
         .wgpu()
-        .build_eframe(move |_cc| frontend::harness_app(&part, cr, "", None, Workspace::default()));
+        .build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, "", None, Workspace::default())
+    });
     settle(&mut h);
     assert!(h.query_by_label_contains("Job: step 1 of 7, Model").is_some(), "the guide at its first step");
     shot(&mut h, "start-no-project");
@@ -3123,4 +3159,103 @@ fn the_new_tool_form_offers_a_t_slot_cutter() {
         assert!(h.query_all_by_label_contains(key).next().is_some(), "the form asks for {key}");
     }
     shot(&mut h, "new-tool-t-slot");
+}
+
+/// ROADMAP item 10, phase A slice 1: the shaded stock is drawn in the shell
+/// tests' renderer. The plate after its three operations, the Stock
+/// simulation layer off and then on: the layer fills the viewport with a
+/// lit surface, many greys where the frame without it has lines on a flat
+/// ground. With pictures.
+#[test]
+fn the_stock_simulation_is_shaded_in_a_shot() {
+    let mut h = open_pixels(Workspace::default());
+    settle(&mut h);
+    let lines = shot(&mut h, "plate-sim-off");
+
+    let mut ws = Workspace::default();
+    ws.layout.layers.simulated_stock = true;
+    let mut h = open_pixels(ws);
+    settle(&mut h);
+    for _ in 0..1200 {
+        if h.state().sim_triangles().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    let tris = h.state().sim_triangles().expect("the surface is built");
+    assert!(tris > 1000, "the plate's surface is a mesh: {tris} triangles");
+    h.step();
+    let shaded = shot(&mut h, "plate-sim-on");
+
+    let changed = pixels_changed(&lines, &shaded);
+    assert!(changed > 20_000, "the surface covers a good part of the viewport: {changed} pixels changed");
+    // The surface's own colour is the theme's grey scaled by the light, so
+    // its pixels are near-neutral and come at many brightnesses (a floor, a
+    // wall, each way a wall faces).
+    let base = h.state().theme_sim_base();
+    let mut levels = std::collections::BTreeSet::new();
+    for (p, q) in lines.pixels().zip(shaded.pixels()) {
+        let hue = |c: &image::Rgba<u8>| (i32::from(c[0]) * i32::from(base[1]) - i32::from(c[1]) * i32::from(base[0])).abs() < 600;
+        if p != q && q[3] == 255 && hue(q) {
+            levels.insert(q[1]);
+        }
+    }
+    assert!(levels.len() >= 3, "floors and walls are lit apart: {} brightnesses of the surface's grey", levels.len());
+}
+
+/// ROADMAP item 10, the measurements each slice carries: what the stock
+/// surface costs to build (the worker's time from a cursor step to a
+/// picture) and what a frame costs with it drawn, still and turning.
+/// Prints; runs only under `NACS_SHELL_BENCH=1`, since a timing is not a
+/// test. The frames are the CPU adapter's, so they compare slice to slice
+/// and say nothing of a GPU.
+#[test]
+fn the_stock_simulation_cost_is_measured() {
+    if std::env::var_os("NACS_SHELL_BENCH").is_none() {
+        return;
+    }
+    for fixture in ["plate.cam", "pocket_islands.cam", "spline_funnel.cam", "side_slot_end.cam"] {
+        let part = nacs::parse::load_project(fixture).expect("the fixture parses");
+        let Ok((_, emitted)) = nacs::gcode::program_with_moves(&part) else {
+            eprintln!("bench {fixture}: no program");
+            continue;
+        };
+        let t = std::time::Instant::now();
+        let surface = view::stock_surface_prefix(&part, &emitted, part.operations.len(), None, None);
+        let built = t.elapsed();
+        match surface {
+            Ok(s) => eprintln!("bench {fixture}: surface built in {built:?}, {} triangles, {} vertices", s.tris.len() / 3, s.verts.len()),
+            Err(why) => eprintln!("bench {fixture}: declined in {built:?}: {why}"),
+        }
+    }
+    for (name, on) in [("sim off", false), ("sim on", true)] {
+        let mut ws = Workspace::default();
+        ws.layout.layers.simulated_stock = on;
+        let mut h = open_pixels(ws);
+        settle(&mut h);
+        while on && h.state().sim_triangles().is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            h.step();
+        }
+        let _ = h.render();
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            h.step();
+            let _ = h.render();
+        }
+        let still = t.elapsed() / 10;
+        // A point well inside the viewport at the opening size.
+        let mid = egui::pos2(720.0, 330.0);
+        let t = std::time::Instant::now();
+        for i in 0..10 {
+            h.drag_at(mid);
+            h.hover_at(mid + egui::vec2(10.0 + i as f32, 0.0));
+            h.drop_at(mid + egui::vec2(10.0 + i as f32, 0.0));
+            h.step();
+            let _ = h.render();
+        }
+        let turning = t.elapsed() / 10;
+        eprintln!("bench {name}: {still:?} a frame still, {turning:?} turning");
+    }
 }

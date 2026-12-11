@@ -412,6 +412,13 @@ into the project as text.
 printable from the CLI; a rejected program gets no window. The engine builds
 without it (`--no-default-features`) and always will.
 
+**The simulated stock is drawn by a GPU pass of the window's own (2026-12-11).**
+Everything else in the viewport is lines through egui's painter. The voxel
+field's surface is a triangle mesh lit in a `wgpu` pass, into a texture with
+its own depth buffer, then laid into the frame. `wgpu` comes with `eframe`;
+no crate was added. The mesh is uploaded when the field changes, never on an
+orbit, and a frame whose view did not change draws no 3D.
+
 **The text file is the source of truth.** Every edit in the window is one
 atomic write of `.part` text with one undo step; the window then reparses.
 
