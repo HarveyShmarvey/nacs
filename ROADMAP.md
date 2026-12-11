@@ -1003,6 +1003,19 @@ One page. What is built, what is next, and the debts we know about.
     lines, as before the slice (37 and 98); the lines are uploaded when
     they change and a still frame draws no 3D.
 
+    Slice A3 (2026-12-11): the tool is a solid. While the stock is
+    simulated the tool and its holder are drawn in the stock's pass as a
+    lit solid in the theme's tool colour: the ladder of heights and radii
+    the checks read, turned about the axis in 48 flats, a shoulder a flat
+    ring, a ball's curve eight bands (`view::tool_solid`, beside
+    `view::tool_body`, whose rings and meridians are still what is drawn
+    without the pass). The stock covers the part of it in the cut, and it
+    covers the lines behind it. `tests/view_tests.rs` holds every vertex
+    to the silhouette; a shell test shoots `plate-tool-solid`. Measured as
+    before: 34 to 42 ms a frame still over three runs, with or without the
+    tool, so the bench's own spread is about 6 ms and the slice costs
+    nothing it can show; 98 to 112 ms turning.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

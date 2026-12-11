@@ -1580,6 +1580,81 @@ pub fn tool_body(sil: &parse::Silhouette, tip: [f64; 3]) -> Vec<Vec<[f64; 3]>> {
     out
 }
 
+/// The tool as a closed surface, for the stock's lit pass.
+#[derive(Debug, PartialEq)]
+pub struct ToolSolid {
+    /// Position xyz then normal xyz, per vertex: the stock surface's layout.
+    pub verts: Vec<[f32; 6]>,
+    pub tris: Vec<u32>,
+}
+
+/// How many flats a turn of the tool's solid has.
+pub const TOOL_SOLID_FACETS: usize = 48;
+
+/// The body `tool_body` draws as edges, as a solid: the same ladder of
+/// heights and radii turned about the tool's axis, a band between each pair
+/// of rungs (a shoulder is a flat ring, a ball's curve eight bands), closed
+/// by a disc at the tip where the tip has width and one at the top.
+pub fn tool_solid(sil: &parse::Silhouette, tip: [f64; 3]) -> ToolSolid {
+    let (top, _) = tool_top(sil);
+    let mut hs: Vec<f64> = vec![0.0];
+    hs.extend(sil.rung_heights().into_iter().filter(|h| *h > 0.0 && *h < top));
+    if let parse::Silhouette::Ball { r, .. } = sil {
+        // Evenly in angle, so the bands are as fine at the tip as at the equator.
+        hs.extend((1..8).map(|k| r * (1.0 - (std::f64::consts::FRAC_PI_2 * k as f64 / 8.0).pcos())).filter(|h| *h < top));
+    }
+    hs.push(top);
+    hs.sort_by(|a, b| a.partial_cmp(b).expect("finite heights"));
+    hs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    // Each rung read a hair below and above, so a shoulder is a ring.
+    let mut rungs: Vec<(f64, f64)> = Vec::new();
+    for h in hs {
+        if h > 0.0 && h < top {
+            rungs.push((h, sil.radius_at(h - 1e-6)));
+            rungs.push((h, sil.radius_at(h + 1e-6)));
+        } else {
+            rungs.push((h, sil.radius_at(h)));
+        }
+    }
+    let n = TOOL_SOLID_FACETS;
+    let turn: Vec<(f64, f64)> = (0..=n).map(|k| (std::f64::consts::TAU * k as f64 / n as f64).psin_cos()).map(|(s, c)| (c, s)).collect();
+    let mut out = ToolSolid { verts: Vec::new(), tris: Vec::new() };
+    let vert = |r: f64, h: f64, c: f64, s: f64, nm: [f64; 3]| -> [f32; 6] {
+        [(tip[0] + r * c) as f32, (tip[1] + r * s) as f32, (tip[2] + h) as f32, nm[0] as f32, nm[1] as f32, nm[2] as f32]
+    };
+    let mut band = |(h0, r0): (f64, f64), (h1, r1): (f64, f64)| {
+        // Along the meridian the surface runs (dr, dh); its outward normal
+        // is that turned a quarter: (dh, -dr).
+        let (dr, dh) = (r1 - r0, h1 - h0);
+        let len = (dr * dr + dh * dh).sqrt();
+        // Nothing to draw: a rung read below and above where the body
+        // does not step, or a disc of no radius.
+        if len < 1e-4 {
+            return;
+        }
+        let (nr, nz) = (dh / len, -dr / len);
+        let base = out.verts.len() as u32;
+        for (c, s) in &turn {
+            out.verts.push(vert(r0, h0, *c, *s, [nr * c, nr * s, nz]));
+            out.verts.push(vert(r1, h1, *c, *s, [nr * c, nr * s, nz]));
+        }
+        for k in 0..n as u32 {
+            let i = base + 2 * k;
+            out.tris.extend([i, i + 2, i + 1, i + 1, i + 2, i + 3]);
+        }
+    };
+    // The tip's disc, the bands, the top's disc: a band from the axis out,
+    // or back to it, is a disc.
+    let first = rungs[0];
+    let last = rungs[rungs.len() - 1];
+    band((first.0, 0.0), first);
+    for w in rungs.windows(2) {
+        band(w[0], w[1]);
+    }
+    band(last, (last.0, 0.0));
+    out
+}
+
 /// The fixture's keep-outs as boundaries: a box's twelve edges, a cylinder's two
 /// boundaries and four uprights.
 pub fn fixture_boundaries(p: &Part) -> Vec<Vec<[f64; 3]>> {
