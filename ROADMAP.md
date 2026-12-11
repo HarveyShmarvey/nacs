@@ -1070,6 +1070,15 @@ One page. What is built, what is next, and the debts we know about.
     `schedule`, which the MCP has served since item 1's slice 10, and
     counts eight tools.
 
+    Slice B4 (2026-12-11): one rotation type. The six `up=` words were an
+    enum with a hand-written case per word in each of four functions;
+    they are now six rows of one table, each a rotation matrix
+    (`parse::Turn`), and a point is turned by the matrix and turned back
+    by its transpose. No turn and the turn over are still told apart,
+    because only those two restate an earlier cut in closed form. No
+    golden moved and no sentence changed; phase C's slice 1 adds a way
+    to make a `Turn` that is not one of the six.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

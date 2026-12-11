@@ -1870,7 +1870,7 @@ pub fn validate(p: &Part) -> Result<(), String> {
     if let Some(gf) = &p.given_from {
         // On its side only a box is still a blank the stock model holds: a
         // round or an outline lying down is neither a Cylinder nor a Profile.
-        if gf.up.quarter() && gf.part.stock.shape != crate::parse::StockShape::Box {
+        if !gf.up.keeps_columns() && gf.part.stock.shape != crate::parse::StockShape::Box {
             return Err(format!(
                 "given from '{}' up={}: the earlier program's blank is a {}, and a quarter turn lays it on its side, which the stock model holds no shape for — only a Box turns a quarter",
                 gf.project,
@@ -1901,10 +1901,12 @@ pub fn validate(p: &Part) -> Result<(), String> {
                 gf.project,
                 gf.up.word(),
                 crate::stock::at_word(gf.at),
-                match gf.up {
-                    UpAxis::ZPlus => "not at all",
-                    UpAxis::ZMinus => "over (y → −y, z → −z)",
-                    up => up.says(),
+                if gf.up.is_same() {
+                    "not at all"
+                } else if gf.up.is_over() {
+                    "over (y → −y, z → −z)"
+                } else {
+                    gf.up.says()
                 },
                 if gf.at == [0.0; 3] { "" } else { " and moved" },
                 crate::stock::stock_words_row(&turned),

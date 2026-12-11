@@ -2373,7 +2373,7 @@ pub fn parse_into(src: &str, p: &mut Part, base_dir: Option<&std::path::Path>) -
                             lineno + 1, up_word.unwrap_or("")
                         ));
                     };
-                    let up = UpAxis::from_word(axis_word).map_err(|e| format!("line {}: {}", lineno + 1, e))?;
+                    let up = Turn::from_word(axis_word).map_err(|e| format!("line {}: {}", lineno + 1, e))?;
                     // Resolved like a `.spline` path: as written, then against
                     // this project's directory.
                     let mut resolved = std::path::PathBuf::from(&project);

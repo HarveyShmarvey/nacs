@@ -4961,7 +4961,7 @@ impl ImportSetup {
         if given.is_empty() {
             return Ok(Vec::new());
         }
-        let up = parse::UpAxis::from_word(self.up.as_deref().unwrap_or("z+")).map_err(|e| format!("given={given} with {e}"))?;
+        let up = parse::Turn::from_word(self.up.as_deref().unwrap_or("z+")).map_err(|e| format!("given={given} with {e}"))?;
         let written = std::path::Path::new(given);
         let resolved = if written.exists() { written.to_path_buf() } else { project_dir.join(written) };
         if !resolved.exists() {
@@ -4977,7 +4977,7 @@ impl ImportSetup {
                 points.len()
             ));
         }
-        if up.quarter() && part.stock.shape != parse::StockShape::Box {
+        if !up.keeps_columns() && part.stock.shape != parse::StockShape::Box {
             return Err(format!(
                 "given=`{given}` with up={}: the earlier program's blank is not a Box, and a quarter turn lays it on its side, which a program has no stock for",
                 up.word()

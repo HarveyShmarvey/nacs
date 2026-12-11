@@ -23,7 +23,7 @@ use crate::math::Portable as _;
 use std::f64::consts::PI;
 
 use crate::parse::{
-    derive_contour_top, derive_z_cut, Feature, OpType, Operation, Part, Pt, Silhouette, Stock, StockShape, Tool, UpAxis,
+    derive_contour_top, derive_z_cut, Feature, OpType, Operation, Part, Pt, Silhouette, Stock, StockShape, Tool, Turn,
 };
 
 // Membership tolerance, in mm. Purely numerical, and it always leans the same
@@ -569,7 +569,7 @@ pub struct RemainingStock {
 pub struct TurnedAir {
     pub removals: Vec<Removal>,
     pub stock: Stock,
-    pub steps: Vec<(UpAxis, [f64; 3])>,
+    pub steps: Vec<(Turn, [f64; 3])>,
 }
 
 impl TurnedAir {
@@ -1532,23 +1532,17 @@ pub fn given_removals(p: &Part) -> Vec<Removal> {
 
 /// A point turned as `up=` says: `z+` leaves it, `z-` is the part turned
 /// over — 180° about the X axis through the ORIGIN, (x, y, z) → (x, −y, −z).
-/// The sidecar's `UP_ROTATIONS["z-"]`, twinned (`parse::UpAxis`).
+/// The sidecar's `UP_ROTATIONS["z-"]`, twinned (`parse::Turn`).
 ///
 /// These two are the plan and the height halves of a turn that keeps a
 /// column a column; a quarter turn mixes them and never comes here
 /// (`turn_removal` refuses it, `turn_program` keeps `TurnedAir` instead).
-fn turn_pt(q: Pt, up: UpAxis) -> Pt {
-    match up {
-        UpAxis::ZMinus => Pt { x: q.x, y: -q.y },
-        _ => q,
-    }
+fn turn_pt(q: Pt, up: Turn) -> Pt {
+    if up.is_over() { Pt { x: q.x, y: -q.y } } else { q }
 }
 
-fn turn_z(z: f64, up: UpAxis) -> f64 {
-    match up {
-        UpAxis::ZMinus => -z,
-        _ => z,
-    }
+fn turn_z(z: f64, up: Turn) -> f64 {
+    if up.is_over() { -z } else { z }
 }
 
 /// The earlier program's stock in THIS program's frame. A box or a round is
@@ -1557,19 +1551,19 @@ fn turn_z(z: f64, up: UpAxis) -> f64 {
 ///
 /// A quarter turn is a box's alone (`validate` refuses the others): its two
 /// opposite corners turned, and the sides read off between them.
-pub fn turn_stock(s: &Stock, up: UpAxis) -> Stock {
-    match up {
-        UpAxis::ZPlus => s.clone(),
+pub fn turn_stock(s: &Stock, up: Turn) -> Stock {
+    if up.is_same() {
+        s.clone()
+    } else if up.is_over() {
         // `0.0 - v`, not `-v`: a corner at the origin turns to +0, so the
         // refusal that prints both stocks never shows a `-0`.
-        UpAxis::ZMinus => Stock { y: 0.0 - (s.y + s.l), z: s.h - s.z, ..s.clone() },
-        _ => {
-            let a = up.turn([s.x, s.y, s.z - s.h]);
-            let b = up.turn([s.x + s.w, s.y + s.l, s.z]);
-            let lo = |i: usize| a[i].min(b[i]) + 0.0;
-            let hi = |i: usize| a[i].max(b[i]) + 0.0;
-            Stock { x: lo(0), y: lo(1), z: hi(2), w: hi(0) - lo(0), l: hi(1) - lo(1), h: hi(2) - lo(2), ..s.clone() }
-        }
+        Stock { y: 0.0 - (s.y + s.l), z: s.h - s.z, ..s.clone() }
+    } else {
+        let a = up.turn([s.x, s.y, s.z - s.h]);
+        let b = up.turn([s.x + s.w, s.y + s.l, s.z]);
+        let lo = |i: usize| a[i].min(b[i]) + 0.0;
+        let hi = |i: usize| a[i].max(b[i]) + 0.0;
+        Stock { x: lo(0), y: lo(1), z: hi(2), w: hi(0) - lo(0), l: hi(1) - lo(1), h: hi(2) - lo(2), ..s.clone() }
     }
 }
 
@@ -1671,11 +1665,11 @@ pub fn stock_words_row(s: &Stock) -> String {
 /// `Dome`, whose underside is not an upper half-sphere, and an
 /// `AlongWire`, whose table keys a DROP below a wire that turned over is
 /// a rise.
-fn turn_removal(r: &Removal, up: UpAxis) -> Result<Removal, String> {
-    if up == UpAxis::ZPlus {
+fn turn_removal(r: &Removal, up: Turn) -> Result<Removal, String> {
+    if up.is_same() {
         return Ok(r.clone());
     }
-    if up.quarter() {
+    if !up.keeps_columns() {
         return Err("a column turned a quarter lies on its side, which a removal between two heights cannot state".to_string());
     }
     let ceiling = match &r.floor {
@@ -1698,7 +1692,7 @@ fn turn_removal(r: &Removal, up: UpAxis) -> Result<Removal, String> {
 /// the same d — the surface's shape is a function of a plan distance that
 /// the turn preserves. `Err` says what the turned surface would be and why
 /// the model holds no form for it.
-fn turn_floor(f: &Floor, up: UpAxis) -> Result<Floor, String> {
+fn turn_floor(f: &Floor, up: Turn) -> Result<Floor, String> {
     match f {
         Floor::Flat(z) => Ok(Floor::Flat(turn_z(*z, up))),
         Floor::Meridian { x, y, samples } => {
@@ -1716,7 +1710,7 @@ fn turn_floor(f: &Floor, up: UpAxis) -> Result<Floor, String> {
     }
 }
 
-fn turn_section(s: &Section, up: UpAxis) -> Section {
+fn turn_section(s: &Section, up: Turn) -> Section {
     match s {
         Section::All => Section::All,
         Section::Disc { x, y, r } => Section::Disc { x: *x, y: -y, r: *r },
@@ -1800,7 +1794,7 @@ pub struct GivenFromAir {
 /// derived it on every ask of the stock model, and a program of
 /// fifty-seven ops asked it so often that its second setup did not
 /// generate in a sitting (the CLOSE's finding 2).
-pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> GivenFromAir {
+pub fn turn_program(earlier: &Part, up: Turn, at: [f64; 3], project: &str) -> GivenFromAir {
     let mut removals = Vec::new();
     let mut declined = Vec::new();
     let mut ops_read = 0;
@@ -1815,7 +1809,7 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
             ));
             continue;
         };
-        if up.quarter() {
+        if !up.keeps_columns() {
             // Kept as they are: a point turned back is exact for every
             // removal, the shaped floors too, so nothing is declined here.
             ops_read += usize::from(!rs.is_empty());
@@ -1842,7 +1836,7 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
         carried = back.air.removals.len() + back.air.turned.iter().map(|t| t.removals.len()).sum::<usize>();
         declined.extend(back.air.declined.iter().cloned());
         for r in &back.air.removals {
-            if up.quarter() {
+            if !up.keeps_columns() {
                 removals.push(r.clone());
                 continue;
             }
@@ -1857,7 +1851,7 @@ pub fn turn_program(earlier: &Part, up: UpAxis, at: [f64; 3], project: &str) -> 
             turned.push(std::sync::Arc::new(TurnedAir { removals: t.removals.clone(), stock: t.stock.clone(), steps }));
         }
     }
-    if up.quarter() {
+    if !up.keeps_columns() {
         turned.insert(0, std::sync::Arc::new(TurnedAir { removals, stock: earlier.stock.clone(), steps: vec![(up, at)] }));
         return GivenFromAir { removals: Vec::new(), ops_read, declined, turned, carried };
     }
@@ -2013,7 +2007,7 @@ pub enum Certificate {
 
 /// A point turned into the earlier program's frame: `at` taken off, then
 /// the turn undone.
-fn turn_point_back(q: [f64; 3], up: UpAxis, at: [f64; 3]) -> [f64; 3] {
+fn turn_point_back(q: [f64; 3], up: Turn, at: [f64; 3]) -> [f64; 3] {
     up.turn_back([q[0] - at[0], q[1] - at[1], q[2] - at[2]])
 }
 

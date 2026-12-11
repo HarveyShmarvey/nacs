@@ -695,9 +695,13 @@ fn golden_of(name: &str) -> String {
 #[test]
 fn test_the_six_turns_and_the_blanks_they_take() {
     for (word, axis) in [("z+", [0.0, 0.0, 1.0]), ("z-", [0.0, 0.0, -1.0]), ("x+", [1.0, 0.0, 0.0]), ("x-", [-1.0, 0.0, 0.0]), ("y+", [0.0, 1.0, 0.0]), ("y-", [0.0, -1.0, 0.0])] {
-        let up = parse::UpAxis::from_word(word).unwrap();
+        let up = parse::Turn::from_word(word).unwrap();
         assert_eq!(up.turn(axis), [0.0, 0.0, 1.0], "{word}");
         assert_eq!(up.turn_back(up.turn([1.0, 2.0, 3.0])), [1.0, 2.0, 3.0], "{word}");
+        // A rotation, not a mirror: x cross y is still z once turned.
+        let (x, y, z) = (up.turn([1.0, 0.0, 0.0]), up.turn([0.0, 1.0, 0.0]), up.turn([0.0, 0.0, 1.0]));
+        let cross = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+        assert_eq!(cross, z, "{word}");
     }
     let front = scratch("round_front_q", &format!("{HEAD}stock Cylinder(dia=300, h=65, x=0, y=0, z=65)
 tool T5 Endmill(dia=8.0)
