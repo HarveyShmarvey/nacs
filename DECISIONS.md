@@ -417,7 +417,8 @@ Everything else in the viewport is lines through egui's painter. The voxel
 field's surface is a triangle mesh lit in a `wgpu` pass, into a texture with
 its own depth buffer, then laid into the frame. `wgpu` comes with `eframe`;
 no crate was added. The mesh is uploaded when the field changes, never on an
-orbit, and a frame whose view did not change draws no 3D.
+orbit, and a frame whose view did not change draws no 3D. While the stock
+is drawn, the lines it can cover are drawn in that pass too, against its depth.
 
 **The text file is the source of truth.** Every edit in the window is one
 atomic write of `.part` text with one undo step; the window then reparses.
