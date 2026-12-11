@@ -197,6 +197,9 @@ impl ViewApp {
             _ => None,
         }
     }
+    pub fn is_playing(&self) -> bool {
+        self.playing.is_some()
+    }
     pub fn theme_tool(&self) -> [u8; 3] {
         self.theme.tool
     }
@@ -1382,6 +1385,7 @@ fn build(
         cursor_after_write: None,
         select_after_write: None,
         block_cursor: None,
+        playing: None,
         scroll_program_to_block: false,
         scroll_program_to_op: None,
         scroll_sidebar_to_op: None,
@@ -2000,6 +2004,9 @@ pub struct ViewApp {
     /// `set_op_cursor` clears it — the nesting invariant — so only the
     /// block acts and a click on a move line can set it.
     block_cursor: Option<usize>,
+    /// Playback (slice A6): when the last frame advanced it, and the part
+    /// of a move's time not yet spent. `None` while paused.
+    playing: Option<(std::time::Instant, f64)>,
     /// One frame's request to bring the active block into view: set by the
     /// block KEYS only — a click never scrolls, the reader is already
     /// there (DESIGN.md §5.3).
@@ -3127,13 +3134,26 @@ impl ViewApp {
                 self.palette_sel = 0;
                 self.overlay_opened_this_frame = true;
             }
-            "cursor.back" => self.set_op_cursor(self.op_cursor.saturating_sub(1)),
-            "cursor.on" => self.set_op_cursor(self.op_cursor + 1),
+            "cursor.play" => {
+                self.playing = match self.playing {
+                    Some(_) => None,
+                    None => Some((std::time::Instant::now(), 0.0)),
+                };
+            }
+            "cursor.back" => {
+                self.playing = None;
+                self.set_op_cursor(self.op_cursor.saturating_sub(1))
+            }
+            "cursor.on" => {
+                self.playing = None;
+                self.set_op_cursor(self.op_cursor + 1)
+            }
             // The block walk (DESIGN.md §5.6): the arithmetic is
             // `view::block_step`, pure and pinned; the shell applies its
             // pair. Assigned AFTER `set_op_cursor`, whose clearing of the
             // block is the nesting invariant the keys ride over.
             "cursor.block_back" | "cursor.block_on" => {
+                self.playing = None;
                 if let Ok(g) = &self.gcode {
                     let (k, b) = view::block_step(
                         g,
@@ -5808,6 +5828,7 @@ impl ViewApp {
         self.check_result = d.check_result_kept;
         self.op_cursor = k;
         self.block_cursor = block;
+        self.playing = None;
         self.selection = sel;
         self.scroll_program_to_block = false;
         self.removal = (k, view::removal_boundaries(&self.part, k));
@@ -7605,9 +7626,26 @@ impl ViewApp {
     fn transport_bar(&mut self, ui: &mut egui::Ui) {
         let n = self.part.operations.len();
         let mut k = self.op_cursor;
-        let k_before = self.op_cursor;
         let mut door: Option<&'static str> = None;
         let mut block_pick: Option<usize> = None;
+        // Playback: the moves the clock owes since the last frame, walked;
+        // it stops itself at the program's last move.
+        if let (Some((last, owed)), Ok(g)) = (self.playing, &self.gcode) {
+            let now = std::time::Instant::now();
+            let owed = owed + (now - last).as_secs_f64() * view::PLAY_MOVES_PER_SEC;
+            let (pk, pb, done) = view::play_advance(g, n, self.op_cursor, self.block_cursor, owed as usize);
+            if (pk, pb) != (self.op_cursor, self.block_cursor) {
+                self.set_op_cursor(pk);
+                self.block_cursor = pb;
+                self.scroll_program_to_block = true;
+            }
+            self.playing = (!done).then_some((now, owed.fract()));
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(1.0 / view::PLAY_MOVES_PER_SEC));
+            k = self.op_cursor;
+        } else {
+            self.playing = None;
+        }
+        let k_before = self.op_cursor;
         let blocks = match (&self.gcode, k.checked_sub(1)) {
             (Ok(g), Some(op)) => g.block_count(op),
             _ => 0,
@@ -7640,6 +7678,10 @@ impl ViewApp {
             if ui.add_enabled(can, egui::Button::new("⏵").small()).on_hover_text(view::door_hover("cursor.block_on", "one move on")).clicked() {
                 door = Some("cursor.block_on");
             }
+            let play = if self.playing.is_some() { "Pause" } else { "Play" };
+            if ui.add_enabled(can, egui::Button::new(play).small()).on_hover_text(view::door_hover("cursor.play", "play the program from the cursor, move by move, or pause it")).clicked() {
+                door = Some("cursor.play");
+            }
             let mut bv = self.block_cursor.map_or(0, |b| b + 1);
             if ui
                 .add_enabled(blocks > 0, egui::Slider::new(&mut bv, 0..=blocks.max(1)).integer().show_value(false))
@@ -7651,6 +7693,10 @@ impl ViewApp {
             let t = view::Transport { cursor: k_before, count: n, block: self.block_cursor, blocks };
             ui.label(t.move_line());
         });
+        if k != k_before || block_pick.is_some() {
+            // A hand on either slider takes the cursor from playback.
+            self.playing = None;
+        }
         self.set_op_cursor(k);
         // The block after the op (the nesting invariant: an op change clears
         // it, so a pick only lands when the op slider stood still).

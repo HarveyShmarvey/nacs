@@ -3397,3 +3397,43 @@ fn the_imported_model_is_drawn_shaded() {
     assert!(pixels_changed(&stock, &both) < pixels_changed(&off, &on) / 4, "the stock covers the model");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// ROADMAP item 10, phase A slice 6: Play walks the cursor on through the
+/// program's moves by the clock, the stock following it; Pause leaves it
+/// where it stands, and a hand on the cursor stops it. With a picture.
+#[test]
+fn play_walks_the_program_and_pause_stops_it() {
+    let mut ws = Workspace::default();
+    ws.layout.layers.simulated_stock = true;
+    let mut h = open_pixels(ws);
+    settle(&mut h);
+    // From before the first operation.
+    for _ in 0..3 {
+        h.key_press(egui::Key::OpenBracket);
+        h.step();
+    }
+    assert_eq!((h.state().op_cursor(), h.state().block_cursor()), (0, None));
+    h.get_by_label("Play").click();
+    h.step();
+    assert!(h.state().is_playing(), "Play starts it");
+    for _ in 0..10 {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.step();
+    }
+    let at = (h.state().op_cursor(), h.state().block_cursor());
+    assert!(at.0 >= 1 && at.1.is_some(), "a second of play is on a move of the program: {at:?}");
+    shot(&mut h, "plate-playing");
+    h.get_by_label("Pause").click();
+    h.step();
+    let paused = (h.state().op_cursor(), h.state().block_cursor());
+    assert!(!h.state().is_playing(), "Pause stops it");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    h.step();
+    assert_eq!((h.state().op_cursor(), h.state().block_cursor()), paused, "and the cursor stays");
+    // A hand on the cursor takes it from playback.
+    h.get_by_label("Play").click();
+    h.step();
+    h.key_press(egui::Key::OpenBracket);
+    h.step();
+    assert!(!h.state().is_playing(), "a step by hand stops playback");
+}

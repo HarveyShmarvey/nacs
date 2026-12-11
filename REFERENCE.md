@@ -127,6 +127,7 @@ Every act below is a palette entry (`p`), many a button; a key where one is boun
 - `cursor.on` — the op cursor: one operation on  (])
 - `cursor.block_back` — the block cursor: one move back (past the top, the op before)  ({)
 - `cursor.block_on` — the block cursor: one move on (past the end, the op after)  (})
+- `cursor.play` — play the program from the cursor, move by move, or pause it  (·)
 - `sidebar.toggle` — show or hide the sidebar  (1)
 - `form.toggle` — show or hide the form  (2)
 - `bottom.toggle` — show or hide Output, under the viewport — what happened in this window, one event a line, with its time  (3)
