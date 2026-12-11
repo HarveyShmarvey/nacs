@@ -1322,6 +1322,11 @@ fn run_program(part: &parse::Part, output: Option<&str>) {
             for w in vox::body_foul_findings(part, &emitted_moves) {
                 eprintln!("warning: {}", w);
             }
+            // A rapid through stock no feed move has cut, read from the
+            // swept field (ROADMAP item 10, slice B1).
+            for w in vox::rapid_findings(part, &emitted_moves) {
+                eprintln!("warning: {}", w);
+            }
             // The walk's arm of the engagement family (Phase 38 slice 2):
             // an op that is mostly a slot, read from the moves it made.
             for w in nacs::engagement::slot_findings(part, &emitted_moves) {
