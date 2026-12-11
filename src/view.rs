@@ -5173,6 +5173,21 @@ pub fn git_chip(project_path: &str, head: Option<&Result<GitHead, String>>) -> (
     }
 }
 
+/// The chip cut to `room` characters, the middle given up for `…`: the
+/// project's name leads and the branch's end and its `*` stay. A long
+/// branch name in a narrow window otherwise pushed the center over the
+/// sidebar's edge.
+pub fn chip_fitted(chip: &str, room: usize) -> String {
+    let chars: Vec<char> = chip.chars().collect();
+    let room = room.max(8);
+    if chars.len() <= room {
+        return chip.to_string();
+    }
+    let tail = (room - 1) / 2;
+    let head = room - 1 - tail;
+    chars[..head].iter().chain(['…'].iter()).chain(&chars[chars.len() - tail..]).collect()
+}
+
 /// The Review pane's hint when no report stands (Phase 50 slice 10):
 /// platform-aware, the drop first, the command second.
 pub fn import_hint(project_dir: &str) -> String {

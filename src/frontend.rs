@@ -3766,6 +3766,9 @@ impl ViewApp {
                     }
                     ui.separator();
                 }
+                // The chip takes the room the row has left, at about seven
+                // points a character, and no more; its hover says the rest.
+                let chip = view::chip_fitted(&chip, ((ui.available_width() - 24.0) / 7.0).max(0.0) as usize);
                 let r = ui.menu_button(egui::RichText::new(chip).weak(), |ui| {
                     for (id, label) in view::GIT_DOORS {
                         if ui.button(*label).on_hover_text(view::door_hover(id, view::action(id).map_or("", |a| a.sentence))).clicked() {

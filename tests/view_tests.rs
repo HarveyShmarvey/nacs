@@ -7628,3 +7628,15 @@ fn test_a_stepped_stock_surface_is_the_one_built_from_nothing() {
         }
     }
 }
+
+/// The project chip is cut to the room its row has: the name's start and
+/// the branch's end with its `*` stay, and a chip that fits is untouched.
+#[test]
+fn test_the_project_chip_is_cut_to_its_room() {
+    let chip = "plate.cam · claude/field-follows-cursor-179696941323396*";
+    assert_eq!(view::chip_fitted(chip, 80), chip);
+    let cut = view::chip_fitted(chip, 24);
+    assert_eq!(cut.chars().count(), 24);
+    assert!(cut.starts_with("plate.cam · ") && cut.ends_with("323396*") && cut.contains('…'), "{cut}");
+    assert_eq!(view::chip_fitted(chip, 0).chars().count(), 8, "never to nothing");
+}
