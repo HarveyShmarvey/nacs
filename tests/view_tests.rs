@@ -1825,7 +1825,7 @@ fn test_the_action_inventory_is_a_directory_not_a_pile() {
 fn test_the_palette_filter_is_a_substring_and_nothing_cleverer() {
     assert_eq!(view::palette_matches("").len(), view::ACTIONS.len());
     let cursor: Vec<&str> = view::palette_matches("cursor").iter().map(|a| a.id).collect();
-    assert_eq!(cursor, ["cursor.back", "cursor.on", "cursor.block_back", "cursor.block_on"]);
+    assert_eq!(cursor, ["cursor.back", "cursor.on", "cursor.block_back", "cursor.block_on", "cursor.play"]);
     let hide: Vec<&str> = view::palette_matches("HIDE").iter().map(|a| a.id).collect();
     assert!(hide.contains(&"sidebar.toggle") && hide.contains(&"layer.outlines"), "case-insensitive, over sentences too: {hide:?}");
     assert_eq!(view::palette_matches("?").first().map(|a| a.id), Some("help"), "an exact key finds its action");
@@ -7639,4 +7639,21 @@ fn test_the_project_chip_is_cut_to_its_room() {
     assert_eq!(cut.chars().count(), 24);
     assert!(cut.starts_with("plate.cam · ") && cut.ends_with("323396*") && cut.contains('…'), "{cut}");
     assert_eq!(view::chip_fitted(chip, 0).chars().count(), 8, "never to nothing");
+}
+
+/// ROADMAP item 10, phase A slice 6: playback's step is the block walk
+/// taken several moves at a time, and it ends ON the program's last move.
+#[test]
+fn test_playback_walks_to_the_last_move_and_stays_on_it() {
+    let part = nacs::parse::load_project("plate.cam").unwrap();
+    let g = view::gcode_view(&part).expect("plate emits");
+    let n = part.operations.len();
+    let total: usize = (0..n).map(|op| g.block_count(op)).sum();
+    assert_eq!(view::play_advance(&g, n, 0, None, 0), (0, None, false), "no time, no step");
+    assert_eq!(view::play_advance(&g, n, 0, None, 1), (1, Some(0), false), "the first move");
+    let (k, b, done) = view::play_advance(&g, n, 0, None, total - 1);
+    assert_eq!((k, b, done), (n, Some(g.block_count(n - 1) - 2), false), "one short of the end");
+    let end = (n, Some(g.block_count(n - 1) - 1), true);
+    assert_eq!(view::play_advance(&g, n, 0, None, total + 5), end, "past the end it stops on the last move");
+    assert_eq!(view::play_advance(&g, n, end.0, end.1, 3), end, "and stays");
 }

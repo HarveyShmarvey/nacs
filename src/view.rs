@@ -3817,6 +3817,26 @@ pub enum Place {
 /// Input and output are the transport's own pair (`k` = ops run, the block
 /// within op `k-1`); ops that emitted nothing are stepped across rather
 /// than parked on. Pure so the pins reach it; the shell only applies it.
+/// Playback's pace: emitted moves a second. A count of moves, not the
+/// machine's time: a long facing pass and a short lead take one tick each.
+pub const PLAY_MOVES_PER_SEC: f64 = 12.0;
+
+/// Playback's step: the cursor `steps` moves on, as `block_step` walks,
+/// and whether the program's last move has been reached (playback stops
+/// there, on the move, with the tool drawn at it).
+pub fn play_advance(view: &GcodeView, n_ops: usize, k: usize, block: Option<usize>, steps: usize) -> (usize, Option<usize>, bool) {
+    let (mut k, mut block) = (k, block);
+    for _ in 0..steps {
+        let next = block_step(view, n_ops, k, block, true);
+        // Past the last move `block_step` drops the move; playback stays.
+        if next.1.is_none() || next == (k, block) {
+            return (k, block, true);
+        }
+        (k, block) = next;
+    }
+    (k, block, false)
+}
+
 pub fn block_step(view: &GcodeView, n_ops: usize, k: usize, block: Option<usize>, forward: bool) -> (usize, Option<usize>) {
     if n_ops == 0 {
         return (0, None);
@@ -3978,6 +3998,7 @@ pub const ACTIONS: &[Action] = &[
     Action { id: "cursor.on", key: "]", sentence: "the op cursor: one operation on" },
     Action { id: "cursor.block_back", key: "{", sentence: "the block cursor: one move back (past the top, the op before)" },
     Action { id: "cursor.block_on", key: "}", sentence: "the block cursor: one move on (past the end, the op after)" },
+    Action { id: "cursor.play", key: "", sentence: "play the program from the cursor, move by move, or pause it" },
     // Pure toggles (DESIGN.md I12): one key, one behaviour, no
     // focus-if-unfocused.
     Action { id: "sidebar.toggle", key: "1", sentence: "show or hide the sidebar" },
@@ -4127,6 +4148,7 @@ const UNLISTED_LABELS: &[(&str, &str)] = &[
     ("cursor.on", "Operation on"),
     ("cursor.block_back", "Move back"),
     ("cursor.block_on", "Move on"),
+    ("cursor.play", "Play or pause"),
 ];
 
 /// An act's short name: the label its menu row wears, else its
@@ -5970,7 +5992,7 @@ pub fn doors_of(id: &str) -> Vec<&'static str> {
     }
     // The move grain's doors (Phase 52 slice 13): `{` `}` as buttons on
     // the transport bar's second row, beside the op cursor's pair.
-    if matches!(id, "cursor.back" | "cursor.on" | "cursor.block_back" | "cursor.block_on") {
+    if matches!(id, "cursor.back" | "cursor.on" | "cursor.block_back" | "cursor.block_on" | "cursor.play") {
         out.push("transport");
     }
     if MENU.iter().any(|(_, rows)| rows.iter().any(|(d, _)| *d == id)) {

@@ -1049,6 +1049,21 @@ One page. What is built, what is next, and the debts we know about.
     in a step is each rebuilt brick reading every move near it; the whole
     mesh is still uploaded at each step.
 
+    Slice A6 (2026-12-11): playback. Play, on the transport's move row
+    (the act `cursor.play`, no key yet), walks the cursor on through the
+    program's moves at 12 a second by the clock, across operations, with
+    the tool, the Program's marked line and the simulated stock
+    following; it stops on the last move, on Pause, and at any hand on
+    the cursor. A count of moves, not machine time: a long pass and a
+    short lead take a tick each, and there is no speed control yet. The
+    stock is built one step at a time and a build that takes longer than
+    a tick is followed by one for where the cursor has got to, so the
+    picture trails and never queues: at 83 ms a tick the plate (5 to 8
+    ms a step) keeps up and pocket_islands and disc_ribs (58 to 97 ms)
+    about keep up. A shell test plays the plate for a second and shoots
+    `plate-playing`. Phase A is open only on the user stepping the
+    ribbed disc's front program in the shaded view.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which
