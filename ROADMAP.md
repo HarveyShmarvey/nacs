@@ -1033,6 +1033,22 @@ One page. What is built, what is next, and the debts we know about.
     the file; headless frame 42 ms still with or without it (49 once,
     inside the spread), 63 ms turning against 56 without.
 
+    Slice A5 (2026-12-11): the stock follows the cursor by the step's own
+    moves. The field at one cursor position is built from the field at
+    the last: a cube of the octree no differing move can reach is copied,
+    and the surface is kept a brick at a time, so only the bricks near
+    those moves are extracted again (`VoxField::build_prefix_moves_from`,
+    `iso_pieces`, `view::stock_surface_step`). The result is the surface
+    a build from nothing gives, vertex for vertex, which
+    `tests/view_tests.rs` holds stepping on by an op, on by a move, and
+    back. The surface in hand stays drawn while the next is built, where
+    the picture used to blank. Measured, one move on from the last: the
+    plate 5 to 8 ms (was 0.85 s), pocket_islands 58 to 97 ms (was 5.9 s),
+    disc_ribs 64 to 87 ms (was 2.4 s); a whole op on is 0.1 to 3.8 s, a
+    whole op back 5 to 25 ms. The first build is unchanged. What is left
+    in a step is each rebuilt brick reading every move near it; the whole
+    mesh is still uploaded at each step.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

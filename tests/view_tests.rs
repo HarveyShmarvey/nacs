@@ -7594,3 +7594,37 @@ fn test_the_model_surface_is_sharp_at_an_edge_and_smooth_round_a_wall() {
     }
     assert!(top > 0 && wall > 0, "both were looked at: {top} {wall}");
 }
+
+/// ROADMAP item 10, phase A slice 5: the stock surface at a cursor position,
+/// built from the surface at another, is the surface a build from nothing
+/// gives, vertex for vertex: stepping on by an operation, on by a move,
+/// and back.
+#[test]
+fn test_a_stepped_stock_surface_is_the_one_built_from_nothing() {
+    let bench = std::env::var("NACS_SHELL_BENCH").is_ok();
+    for fixture in if bench { vec!["plate.cam", "pocket_islands.cam", "disc_ribs.cam"] } else { vec!["plate.cam"] } {
+        let p = nacs::parse::load_project(fixture).unwrap();
+        let (_, em) = nacs::gcode::program_with_moves(&p).unwrap();
+        let n = p.operations.len();
+        let moves = em.iter().find(|e| e.op_idx == n - 1).map_or(0, |e| e.moves.len());
+        // Op by op to the end, then move by move through the last op, then back.
+        let mut stops: Vec<(usize, Option<usize>)> = (0..=n).map(|k| (k, None)).collect();
+        stops.extend([moves / 4, moves / 4 + 1, moves / 2, moves / 2 + 1, moves / 4].map(|b| (n, Some(b))));
+        stops.push((n.saturating_sub(1), None));
+        let mut prev: Option<view::StockSurface> = None;
+        for (k, block) in stops {
+            let t = std::time::Instant::now();
+            let stepped = view::stock_surface_step(prev.as_ref(), &p, &em, k, block, None).unwrap();
+            let step = t.elapsed();
+            if bench {
+                eprintln!("bench {fixture}: to op {k} move {block:?} in {step:?}, {} triangles", stepped.tris.len() / 3);
+            } else {
+                let whole = view::stock_surface_prefix(&p, &em, k, block, None).unwrap();
+                assert_eq!(stepped.id, whole.id, "{fixture} at {k} {block:?}: the same field");
+                assert!(stepped.tris == whole.tris, "{fixture} at {k} {block:?}: the same triangles");
+                assert!(stepped.verts == whole.verts, "{fixture} at {k} {block:?}: the same vertices");
+            }
+            prev = Some(stepped);
+        }
+    }
+}
