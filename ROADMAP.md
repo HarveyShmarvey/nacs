@@ -868,6 +868,139 @@ One page. What is built, what is next, and the debts we know about.
    built: an endmill with a corner radius, which is what leaves a floor
    fillet.
 
+10. **To five axes, with a picture (agreed 2026-12-11; phase A open).** A
+    plan to follow and adjust, not a promise. It reverses "Not planned:
+    multi-axis" below, the README's non-goal and `DECISIONS.md` "Three
+    camps, three axes"; phase C opens by rewriting those, and nothing before
+    phase C touches the grammar or the G-code. Sizes are slices (one PR
+    each); the house has landed about one a day since late October, so a
+    slice reads as roughly a working day. Each phase closes on a part or a
+    picture, as items 1 and 9 did.
+
+    Where we are. Every op assumes the tool stands along +Z. A move is a
+    line of text with X, Y, Z, I, J and F; six readers parse it back. A
+    second setup is a second project, turned by one of six quarter turns
+    (`given from … up=`). The declared stock model is columns over a plan
+    shape and cannot hold a tilted cut; the voxel field is a true 3D grid
+    and can, but its tool is always a vertical rod and it is not in the
+    check pipeline. The `machine` file has no Z travel and no rotary axis.
+    The window already has a shaded, depth-tested pass for the simulated
+    stock (off by default, never shot by a shell test, in no doc); the tool,
+    the paths and the part are lines drawn over it, and the camera is
+    orthographic.
+
+    The order, and why. The picture is not a rival to the axes: once a tool
+    tilts, the column model is gone and the voxel field is the only truth,
+    and a wireframe cannot show a person whether a tilted tool gouged. So
+    the picture goes first, small, and each later axis phase ends by being
+    seen in it.
+
+    **A. See what is already there (6 slices).** (1) The shaded stock in
+    the shell tests: the harness builds the pass and gets a depth buffer, a
+    shot of it, and a line for it in `DECISIONS.md`. (2) Paths, edges
+    and the tool hidden or dimmed where the stock covers them; two or three
+    variants shot, the user picks. (3) The tool and holder as a solid, from
+    the silhouette the checks already read. (4) The part: the sidecar
+    writes the whole solid's triangles at import, as a cache beside the
+    report and never as project text, and the window draws it shaded. (5)
+    The field follows the cursor by adding moves, not by starting over
+    (added by slice A1's measurement). (6) Playback: the move cursor runs
+    on a clock. No new crate; `eframe`
+    already carries `wgpu`. Closes on the user stepping the ribbed disc's
+    front program in shaded view.
+
+    **B. The 3-axis debts the axes stand on (5 slices).** (1) The swept
+    field in the check pipeline, a debt since item 2: a move check that
+    reads the voxel field, beside the declared one, agreeing on every
+    fixture. (2) Cut against model: the simulated stock coloured where it
+    stands proud of the part or cuts into it, the same numbers printed by
+    the CLI. This is the project lead's view. (3) `travel_z` and a tool
+    length in the `machine` file. (4) One rotation type behind the six
+    `up=` words; no golden moves. (5) Stale docs: `CHECKLIST.md` cites a
+    decision that no longer exists, `AGENT.md` lacks `schedule`. Left out
+    on purpose: the 3-axis tilted face (rows 1.2, 2.9), which phase C gets
+    as a flat floor on a tilted plane; a bull-nose endmill, wanted but
+    blocking nothing.
+
+    **C. Indexed five-axis, 3+2 (10 slices).** The tool tilts, stops, and
+    a 3-axis op runs on the tilted plane; every existing emitter is reused
+    as it is. (0) The proposal: the grammar for a tilted work plane in one
+    project, the rotary words, the three reversals. (1) `up=` takes any
+    direction for a separate-project setup: an angle plate or sine vise on
+    a 3-axis machine, no rotary word yet. (2) The voxel tool carries its
+    plane, so a tilted cut is swept and seen. (3) Several planes in one
+    project, each op said to be on one. (4) The `machine` file declares
+    its rotary axes, their limits and centres; the engine solves the two
+    angles or refuses by name. (5) The program: a full retract, the turn,
+    the tilted-plane block, and the safety lint's new rule for it. (6)
+    Reach, holder and fixture checks on a tilted tool, each declining by
+    name until it is built. (7) `TiltedBore` is cut, on `tilted_bore.cam`
+    and the tube pocket. (8) Import: an oblique face or a tilted bore
+    proposes with its plane instead of landing in the residue, and import
+    ranks directions by what each reaches. (9) The window: the plane's
+    triad, the tool tilted, the Outline grouped by plane. Closes on the
+    ribbed disc's 136 faces under its heads, or the user's block in one
+    program where it took three.
+
+    **D. Simultaneous five-axis (12 slices).** (1) A move carries a tool
+    direction; 3-axis text is byte for byte what it was. (2) The swept
+    field between two directions, sampled a cell apart, said so. (3) The
+    program in part coordinates with tool-centre-point control (G43.4);
+    a machine without it is refused, since computing machine coordinates
+    in a post would be the fixer principle 6 forbids. (4) The emitted
+    program checked: rotary limits, turns near the vertical, the chord a
+    rotary move really makes. (5–6) A ball leaned off its tip on the
+    surfaces whose normals are exact (sphere, cone, torus, revolve, patch),
+    the lean a key and a sentence. (7–8) The flank of an endmill along a
+    draft wall or a cone. (9) The undercut rows `CHECKLIST.md` calls
+    unrepresentable: below a sphere's equator, under a torus. (10) The
+    whole tool against part, stock and fixture at every direction. (11)
+    The machine drawn: table and head as declared boxes and cylinders,
+    turning under playback. (12) The rows and the taxonomy brought up to
+    date. Not in it: impellers, gears, a tool axis chosen to dodge a
+    collision by itself (the axis always follows a stated rule and the op
+    refuses where the rule fouls), machines without tool-centre-point.
+
+    Slice A1 (2026-12-11): the shaded stock in a shot. The pass drew only
+    in the live window: it leaned on a depth buffer in egui's own pass,
+    which the shell tests' renderer does not have, and the harness never
+    built it. It now draws into a texture of its own, with its own depth
+    buffer and four samples a pixel, and lays that into the frame, so the
+    window and the tests run one code path; a frame whose camera, mesh and
+    colour did not change draws nothing. `tests/shell_tests.rs` shoots the
+    plate with the layer off and on (`target/shots/plate-sim-off.png`,
+    `plate-sim-on.png`) and asserts a lit surface. Measured, debug build,
+    software GPU, the plate at the opening size: the live window's frame
+    was 142 ms with the layer off, 125 ms of it the Review's rows derived
+    again every frame for any project with no import report (they
+    schedule the operations); read once now, the frame is 26 ms, and 31 ms
+    with the stock drawn. The surface itself takes 2.6 s to build for the
+    plate (203,000 triangles) and 7 to 19 s for the larger fixtures, on a
+    worker, whole, at every cursor step: the number playback (slice 5)
+    cannot live with, so a slice before it makes the field follow the
+    cursor by adding moves instead of starting over.
+
+    The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
+    table, so both rotary axes carry the part and the tool stays vertical in
+    the machine. Phases C and D are written for that one machine; which
+    letters its two axes wear, and which tilted-plane and tool-centre-point
+    words its control takes, are read off the control at C4, not assumed.
+
+    Speed is counted in every slice, not at the end (2026-12-11). Each
+    slice entry carries what it measured, and a slice that makes one of
+    these worse says by how much and why: the frame with the slice's layers
+    on (`NACS_FRAME_BENCH` in the window, `NACS_SHELL_BENCH=1` headless);
+    the time from a cursor step to the stock surface for it; the time
+    `--check` takes on the largest fixture. Standing rules: an orbit
+    uploads nothing; a frame whose view did not change draws no 3D; nothing
+    that scales with the part runs on the frame. Budgets are set from the
+    first measurements in slice A1 and written here.
+
+    Points where the plan is checked against what was learned: at the end
+    of A (is the picture enough to lead from), at C0 (the grammar), at C4
+    (the control's own words), and at the end of C (whether D is still wanted, and which of
+    its op families first).
+
 ## Debts
 
 - **The capture box** on the acrylic window waits on an egui release carrying

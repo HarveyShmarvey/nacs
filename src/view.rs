@@ -1286,17 +1286,11 @@ fn densify(mut vals: Vec<f64>, min_n: usize) -> Vec<f64> {
 
 // ---- the stock simulation surface -------------------------------------------
 //
-// ROADMAP item 3: see the swept-volume truth. The drawable form rests on the
-// field's own lemma: when every stamp reaches forever upward
-// (`VoxField::upward_closed`), each XY column's remaining material is ONE
-// interval from the stock's bottom — the machined stock is exactly a
-// heightfield. And a heightfield needs no depth buffer: its quads, drawn
-// far-to-near, occlude themselves correctly under the painter's algorithm,
-// which is why the depth-tested pipeline slice 1 expected here never
-// arrives. When the lemma fails (a truncated form-cutter silhouette) or the
-// field is incomplete, the surface DECLINES with the reason named — the rest
-// report's "no claim" rule, drawn: an incomplete field over-states material,
-// and a viewport of an over-statement shows stock that is not there.
+// The swept stock as a picture: the voxel field's surface
+// (`vox::VoxField::iso_surface`, undercuts included) as one triangle mesh,
+// lit in the window's own GPU pass. When the field is incomplete the surface
+// declines with the reason named: an incomplete field over-states material,
+// and a picture of that shows stock that is not there.
 
 /// The one fixed WORLD light the machined surface is lit by, canted off
 /// vertical so floors and walls separate. World-anchored on purpose: orbiting

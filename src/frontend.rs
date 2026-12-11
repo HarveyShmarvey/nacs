@@ -182,6 +182,17 @@ impl ViewApp {
     pub fn sim_built_through(&self) -> (usize, Option<usize>) {
         (self.sim_cursor, self.sim_block)
     }
+    /// How many triangles the stock surface in hand has; `None` while it is
+    /// being built, declined, or its layer is off.
+    pub fn sim_triangles(&self) -> Option<usize> {
+        match &self.sim {
+            Some(Ok(s)) => Some(s.tris.len() / 3),
+            _ => None,
+        }
+    }
+    pub fn theme_sim_base(&self) -> [u8; 3] {
+        self.theme.sim_base
+    }
     pub fn palette_is_open(&self) -> bool {
         self.palette_open
     }
@@ -447,11 +458,17 @@ pub fn gpu_driver_default(
 // sixteen floats, not a re-tessellated megabyte, which is what makes this
 // slice a performance change as well as a capability one.
 
-/// How many bits of depth the sim pipeline asks eframe for, and therefore
-/// the format its own pipeline must declare. ONE constant, because egui keeps
-/// its resolved format private and a mismatch is a startup validation failure
-/// with no visible cause.
-const SIM_DEPTH_BITS: u8 = 32;
+// The surface is drawn into a texture of its own, with its own depth buffer,
+// and that texture is laid into egui's pass as one triangle. egui's pass
+// then needs no depth attachment, so the same code draws in the window and in
+// the shell tests' renderer, which has none. It is also what lets the edges
+// be smoothed (four samples a pixel) and lets a frame whose camera and mesh
+// did not change skip the draw.
+
+/// The depth format of the surface's own target.
+const SIM_DEPTH: eframe::wgpu::TextureFormat = eframe::wgpu::TextureFormat::Depth32Float;
+/// Samples a pixel in the surface's own target; every adapter offers four.
+const SIM_SAMPLES: u32 = 4;
 
 /// Position + normal in, lambert grey out. The light and the ambient floor
 /// are `view::SIM_LIGHT` and `view::SIM_AMBIENT` arriving as uniforms — the
@@ -501,6 +518,33 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// Lays the surface's texture over the callback's viewport: one triangle
+/// that covers it, the texture read where the triangle is.
+const SIM_BLIT_SHADER: &str = r#"
+@group(0) @binding(0) var tex: texture_2d<f32>;
+@group(0) @binding(1) var samp: sampler;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) i: u32) -> VsOut {
+    let x = f32(i32(i & 1u) * 4 - 1);
+    let y = f32(i32(i >> 1u) * 4 - 1);
+    var out: VsOut;
+    out.pos = vec4<f32>(x, y, 0.0, 1.0);
+    out.uv = vec2<f32>((x + 1.0) * 0.5, (1.0 - y) * 0.5);
+    return out;
+}
+
+@fragment
+fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
+    return textureSample(tex, samp, in.uv);
+}
+"#;
+
 /// What the pipeline needs that outlives a frame. Lives in egui's
 /// `callback_resources`, created once at startup because the pipeline needs
 /// the target format and that is known only there.
@@ -508,10 +552,19 @@ struct SimGpu {
     pipeline: eframe::wgpu::RenderPipeline,
     uniform: eframe::wgpu::Buffer,
     bind_group: eframe::wgpu::BindGroup,
+    blit: eframe::wgpu::RenderPipeline,
+    blit_bgl: eframe::wgpu::BindGroupLayout,
+    sampler: eframe::wgpu::Sampler,
+    format: eframe::wgpu::TextureFormat,
     srgb: bool,
     /// The uploaded mesh, and the field id it was extracted from. `None`
     /// until the sim is first switched on.
     mesh: Option<SimMeshGpu>,
+    /// The surface's own target, remade when the viewport changes size.
+    target: Option<SimTarget>,
+    /// What the target last drew: camera, mesh, colour. A frame that asks
+    /// for the same again draws nothing.
+    drawn: Option<([f32; 16], u64, [u8; 3])>,
 }
 
 struct SimMeshGpu {
@@ -519,6 +572,48 @@ struct SimMeshGpu {
     indices: eframe::wgpu::Buffer,
     n_indices: u32,
     id: u64,
+}
+
+struct SimTarget {
+    size: [u32; 2],
+    /// Four samples a pixel, drawn into.
+    color: eframe::wgpu::TextureView,
+    depth: eframe::wgpu::TextureView,
+    /// One sample a pixel, the four averaged; what the blit reads.
+    resolved: eframe::wgpu::TextureView,
+    blit_bind: eframe::wgpu::BindGroup,
+}
+
+impl SimTarget {
+    fn new(gpu: &SimGpu, device: &eframe::wgpu::Device, size: [u32; 2]) -> SimTarget {
+        use eframe::wgpu;
+        let tex = |label, format, samples, usage| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d { width: size[0], height: size[1], depth_or_array_layers: 1 },
+                    mip_level_count: 1,
+                    sample_count: samples,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage,
+                    view_formats: &[],
+                })
+                .create_view(&wgpu::TextureViewDescriptor::default())
+        };
+        let color = tex("nacs sim color", gpu.format, SIM_SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let depth = tex("nacs sim depth", SIM_DEPTH, SIM_SAMPLES, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let resolved = tex("nacs sim resolved", gpu.format, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+        let blit_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("nacs sim blit bind group"),
+            layout: &gpu.blit_bgl,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&resolved) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&gpu.sampler) },
+            ],
+        });
+        SimTarget { size, color, depth, resolved, blit_bind }
+    }
 }
 
 /// Build the pipeline and hand it to egui's resource map. Called once, from
@@ -592,20 +687,14 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
             cull_mode: None,
             ..Default::default()
         },
-        // The format is derived from the SAME constant handed to
-        // `NativeOptions::depth_buffer`, because egui keeps its own copy
-        // private and two independently-chosen depth formats is a pipeline
-        // that fails to validate at startup for a reason nobody can see.
-        depth_stencil: eframe::egui_wgpu::depth_format_from_bits(SIM_DEPTH_BITS, 0).map(|format| {
-            wgpu::DepthStencilState {
-                format,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: SIM_DEPTH,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: Default::default(),
         }),
-        multisample: wgpu::MultisampleState::default(),
+        multisample: wgpu::MultisampleState { count: SIM_SAMPLES, ..Default::default() },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
             entry_point: Some("fs_main"),
@@ -619,19 +708,97 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         multiview_mask: None,
         cache: None,
     });
+    let blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("nacs sim blit"),
+        source: wgpu::ShaderSource::Wgsl(SIM_BLIT_SHADER.into()),
+    });
+    let blit_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("nacs sim blit bgl"),
+        entries: &[
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ],
+    });
+    let blit_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("nacs sim blit layout"),
+        bind_group_layouts: &[Some(&blit_bgl)],
+        immediate_size: 0,
+    });
+    let blit = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("nacs sim blit pipeline"),
+        layout: Some(&blit_layout),
+        vertex: wgpu::VertexState {
+            module: &blit_shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        // egui's pass has no depth attachment (`NativeOptions::depth_buffer`
+        // is left at 0, and the test renderer never had one).
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &blit_shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: rs.target_format,
+                // The target is cleared to nothing and a half-covered edge
+                // pixel holds colour times coverage, which is premultiplied.
+                blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor { label: Some("nacs sim sampler"), ..Default::default() });
     rs.renderer.write().callback_resources.insert(SimGpu {
         pipeline,
         uniform,
         bind_group,
+        blit,
+        blit_bgl,
+        sampler,
+        format: rs.target_format,
         srgb: rs.target_format.is_srgb(),
         mesh: None,
+        target: None,
+        drawn: None,
     });
+}
+
+/// The shell tests' door to the pipeline: their renderer hands the same
+/// creation context the window gets, so a test that renders pixels builds the
+/// pass the window builds. Without a render state (a test that reads only the
+/// tree) it does nothing.
+pub fn harness_gpu(cc: &eframe::CreationContext<'_>) {
+    if let Some(rs) = cc.wgpu_render_state.as_ref() {
+        init_sim_gpu(rs);
+    }
 }
 
 /// One frame's worth of sim drawing: the camera as sixteen floats, and the
 /// mesh it should be drawn against.
 struct SimCallback {
     clip: [f32; 16],
+    /// The viewport in physical pixels: the size of the surface's target.
+    px: [u32; 2],
     iso: std::sync::Arc<view::StockSurface>,
     /// The surface's base colour — the theme's `sim.base` slot, carried in
     /// because the callback outlives the frame and cannot reach the app.
@@ -644,7 +811,7 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
         device: &eframe::wgpu::Device,
         queue: &eframe::wgpu::Queue,
         _screen: &eframe::egui_wgpu::ScreenDescriptor,
-        _encoder: &mut eframe::wgpu::CommandEncoder,
+        encoder: &mut eframe::wgpu::CommandEncoder,
         resources: &mut eframe::egui_wgpu::CallbackResources,
     ) -> Vec<eframe::wgpu::CommandBuffer> {
         use eframe::wgpu;
@@ -682,6 +849,19 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             });
         }
 
+        if gpu.target.as_ref().is_none_or(|t| t.size != self.px) {
+            gpu.target = Some(SimTarget::new(gpu, device, self.px));
+            gpu.drawn = None;
+        }
+        // Same camera, same mesh, same colour: the texture already holds
+        // this picture (a hover or a blinking caret repaints the window
+        // without moving the view).
+        let want = (self.clip, self.iso.id, self.base);
+        if gpu.drawn == Some(want) {
+            return Vec::new();
+        }
+        gpu.drawn = Some(want);
+
         let l = view::SIM_LIGHT;
         let b = self.base;
         let mut u = [0f32; 24];
@@ -699,6 +879,30 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             if gpu.srgb { 1.0 } else { 0.0 },
         ]);
         queue.write_buffer(&gpu.uniform, 0, bytemuck_cast(&u));
+
+        let (Some(target), Some(mesh)) = (gpu.target.as_ref(), gpu.mesh.as_ref()) else {
+            return Vec::new();
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("nacs sim pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &target.color,
+                resolve_target: Some(&target.resolved),
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Discard },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &target.depth,
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Discard }),
+                stencil_ops: None,
+            }),
+            ..Default::default()
+        });
+        pass.set_pipeline(&gpu.pipeline);
+        pass.set_bind_group(0, &gpu.bind_group, &[]);
+        pass.set_vertex_buffer(0, mesh.verts.slice(..));
+        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
         Vec::new()
     }
 
@@ -709,12 +913,10 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
         resources: &eframe::egui_wgpu::CallbackResources,
     ) {
         let Some(gpu) = resources.get::<SimGpu>() else { return };
-        let Some(mesh) = gpu.mesh.as_ref() else { return };
-        pass.set_pipeline(&gpu.pipeline);
-        pass.set_bind_group(0, &gpu.bind_group, &[]);
-        pass.set_vertex_buffer(0, mesh.verts.slice(..));
-        pass.set_index_buffer(mesh.indices.slice(..), eframe::wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
+        let Some(target) = gpu.target.as_ref() else { return };
+        pass.set_pipeline(&gpu.blit);
+        pass.set_bind_group(0, &target.blit_bind, &[]);
+        pass.draw(0..3, 0..1);
     }
 }
 
@@ -920,6 +1122,7 @@ fn build(
         new_form: None,
         report_path,
         report_mtime: None,
+        report_read: false,
         report: None,
         review_rows: Vec::new(),
         review_drafts: std::collections::BTreeMap::new(),
@@ -1179,9 +1382,6 @@ fn attempt(app: ViewApp, title: &str) -> Result<(), String> {
             // it is what `select_adapter` reads and says; on a surface that
             // offers only Opaque the glass is worn over black.
             .with_transparent(want_glass),
-        // The isosurface has no painter's order — the whole reason this slice
-        // exists — so the window carries a depth buffer.
-        depth_buffer: SIM_DEPTH_BITS,
         wgpu_options: eframe::egui_wgpu::WgpuConfiguration {
             // NO vsync (Phase 59 slice 3, fork 2A). The glass needs the
             // Vulkan surface — the one that offers PreMultiplied
@@ -1648,6 +1848,8 @@ pub struct ViewApp {
     /// either, and the selected proposal's own edges, derived at selection.
     report_path: std::path::PathBuf,
     report_mtime: Option<std::time::SystemTime>,
+    /// Whether the report's watch has read the file (or its absence) once.
+    report_read: bool,
     report: Option<Result<crate::review::Report, String>>,
     review_rows: Vec<view::ReviewRow>,
     /// The statements as edited on the Review card, by face id (ROADMAP
@@ -4334,10 +4536,14 @@ impl ViewApp {
             return;
         }
         let mtime = std::fs::metadata(&self.report_path).and_then(|m| m.modified()).ok();
-        let first = self.report.is_none() && self.report_mtime.is_none() && self.review_rows.is_empty();
-        if mtime == self.report_mtime && !first {
+        // Read once whatever is there, then only when the file's time moves.
+        // Until 2026-12-11 a project with no report read as "not yet read"
+        // on every frame, and the rows' refresh (which schedules the
+        // operations) ran each time: 125 ms a frame on the plate, debug.
+        if mtime == self.report_mtime && self.report_read {
             return;
         }
+        self.report_read = true;
         self.report_mtime = mtime;
         self.report = match std::fs::read_to_string(&self.report_path) {
             Ok(text) => Some(crate::review::read(&text)),
@@ -4373,6 +4579,7 @@ impl ViewApp {
     /// when there is one — the next click is Accept.
     fn show_proposals(&mut self) {
         self.report_mtime = None;
+        self.report_read = false;
         self.stock_mtime = None;
         self.poll_report();
         self.poll_stock_proposal();
@@ -4951,6 +5158,7 @@ impl ViewApp {
         let path = project.to_string_lossy().to_string();
         self.project_path = path.clone();
         self.report_path = (if project.extension().is_some_and(|e| e == "part") { project.parent().map(|d| d.to_path_buf()).unwrap_or_default() } else { project.clone() }).join("report.json");
+        self.report_read = false;
         self.stock_mtime = None;
         self.stock_text = None;
         self.stock_proposal = None;
@@ -7666,9 +7874,11 @@ impl ViewApp {
                     f64::from(rect.height()),
                     radius,
                 );
+                let ppp = ui.ctx().pixels_per_point();
+                let px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
                 painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
                     rect,
-                    SimCallback { clip, iso: surface.clone(), base: self.theme.sim_base },
+                    SimCallback { clip, px, iso: surface.clone(), base: self.theme.sim_base },
                 ));
             }
         }
