@@ -45,7 +45,7 @@ Methods, exhaustively:
 |-----------------------------|---------------------------------------------------------------|
 | `initialize`                | `protocolVersion`, `capabilities: {tools: {}}`, `serverInfo`, `instructions` (the operator's manual, distilled from `AGENTS.md`) |
 | `ping`                      | `{}`                                                          |
-| `tools/list`                | the six tools below, static (no `listChanged` notifications) |
+| `tools/list`                | the eight tools below, static (no `listChanged` notifications) |
 | `tools/call`                | the tool's result (below)                                     |
 | anything else               | JSON-RPC error `-32601`                                       |
 
@@ -81,7 +81,7 @@ unreadable path — the one class with no check result to render), `parse`
 (parsing + the program's own declared-mode validation, fused today),
 `validate` (the gate floor's second validate pass — an error here exists
 because the floor escalated it), `emit` (generation, including the entry
-gate), or the reporting verb's own name (`template`, `rest_report`) for a
+gate), or the reporting verb's own name (`template`, `schedule`, `rest_report`) for a
 mode-specific error after a clean parse. Per-site error codes are
 deliberately absent — the envelope structures the boundary, not the ~227
 sites behind it (a future, need-driven pass).
@@ -114,7 +114,7 @@ warning it can talk itself past").
 
 ## Tools
 
-Six verbs, each wrapping a CLI mode. There is no write verb, no
+Eight verbs, each wrapping a CLI mode. There is no write verb, no
 send-to-machine verb, and no network anywhere — the machine boundary is
 absolute because the surface physically contains no such verb.
 
@@ -124,6 +124,7 @@ absolute because the surface physically contains no such verb.
 | `emit`            | the default mode    | `path`                                 | the G-code program              |
 | `outline`         | `--outline`         | `path`                                 | the project tree report         |
 | `template`        | `--template`        | `path`, `feature`                      | the run skeleton(s)             |
+| `schedule`        | `--schedule`        | `path`                                 | a `run` line for every declared feature no run names yet, in shop order, tools picked from the project's own tool lines; text to append to `main.part`, never written by this tool |
 | `rest_report`     | `--rest-report`     | `path`                                 | the rest-material report        |
 | `patterns`        | `--patterns`        | `path`                                 | the pattern comparison: each walking pattern's measured consequences, per region-working op, in four groups — COVER (`uncut`, passes across each land), COST (`at depth`, `entries`, `time`, entries and turns by kind), WHERE (`on floor`, `other stock`, `air`), LOAD (`past 90°`, `slot`, `worst (band)`); every `%` a share of `at depth` — never a score; pin with `pattern=` on the run line |
 | `assembly_report` | `--assembly-report` | `catalog`, then `path`+`feature` XOR `reach`/`opening`/`depth`; optional `clearance`, `load`, `material`, `feeds` | the ranked assemblies |
