@@ -24,9 +24,10 @@ Statuses:
 - **partial** — some real support; the gap is stated in Notes.
 - **todo** — in 3-axis scope, nothing on disk yet.
 - **unscoped** — 3-axis machinable but no ROADMAP phase item names it.
-- **unrep** — undercut/re-entrant: unrepresentable by construction, deliberately
-  (DECISIONS.md 2026-07 "Re-entrancy detection: unrepresentable by construction").
-  Correct behavior is that the input syntax cannot express it; nothing to build.
+- **unrep** — undercut/re-entrant: a straight tool along +Z cannot reach it
+  (TAXONOMY.md, "Re-entrancy to the tool axis"), and the input syntax cannot
+  express it. Nothing to build until ROADMAP item 10 phase D, which names
+  these rows.
 - **phase4** — R3 row; waits for the Phase 4 mesh/kernel/sidecar work.
 - **context** — form-cutter or multi-axis territory; per TAXONOMY's scope note
   it exists to explain errors, never as a to-do.

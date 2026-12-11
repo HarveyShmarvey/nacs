@@ -1064,6 +1064,12 @@ One page. What is built, what is next, and the debts we know about.
     `plate-playing`. Phase A is open only on the user stepping the
     ribbed disc's front program in the shaded view.
 
+    Slice B5 (2026-12-11): stale docs. `CHECKLIST.md`'s `unrep` status
+    cited a decision `DECISIONS.md` no longer holds; it now points at
+    `TAXONOMY.md` and at phase D, which names those rows. `AGENT.md` lists
+    `schedule`, which the MCP has served since item 1's slice 10, and
+    counts eight tools.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which
