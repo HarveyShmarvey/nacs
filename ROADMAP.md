@@ -868,6 +868,103 @@ One page. What is built, what is next, and the debts we know about.
    built: an endmill with a corner radius, which is what leaves a floor
    fillet.
 
+10. **To five axes, with a picture (proposed 2026-12-11, not agreed).** A
+    plan to follow and adjust, not a promise. It reverses "Not planned:
+    multi-axis" below, the README's non-goal and `DECISIONS.md` "Three
+    camps, three axes"; phase C opens by rewriting those, and nothing before
+    phase C touches the grammar or the G-code. Sizes are slices (one PR
+    each); the house has landed about one a day since late October, so a
+    slice reads as roughly a working day. Each phase closes on a part or a
+    picture, as items 1 and 9 did.
+
+    Where we are. Every op assumes the tool stands along +Z. A move is a
+    line of text with X, Y, Z, I, J and F; six readers parse it back. A
+    second setup is a second project, turned by one of six quarter turns
+    (`given from … up=`). The declared stock model is columns over a plan
+    shape and cannot hold a tilted cut; the voxel field is a true 3D grid
+    and can, but its tool is always a vertical rod and it is not in the
+    check pipeline. The `machine` file has no Z travel and no rotary axis.
+    The window already has a shaded, depth-tested pass for the simulated
+    stock (off by default, never shot by a shell test, in no doc); the tool,
+    the paths and the part are lines drawn over it, and the camera is
+    orthographic.
+
+    The order, and why. The picture is not a rival to the axes: once a tool
+    tilts, the column model is gone and the voxel field is the only truth,
+    and a wireframe cannot show a person whether a tilted tool gouged. So
+    the picture goes first, small, and each later axis phase ends by being
+    seen in it.
+
+    **A. See what is already there (5 slices).** (1) The shaded stock in
+    the shell tests: the harness builds the pass and gets a depth buffer, a
+    shot of it, and the `DECISIONS.md` entry it never had. (2) Paths, edges
+    and the tool hidden or dimmed where the stock covers them; two or three
+    variants shot, the user picks. (3) The tool and holder as a solid, from
+    the silhouette the checks already read. (4) The part: the sidecar
+    writes the whole solid's triangles at import, as a cache beside the
+    report and never as project text, and the window draws it shaded. (5)
+    Playback: the move cursor runs on a clock. No new crate; `eframe`
+    already carries `wgpu`. Closes on the user stepping the ribbed disc's
+    front program in shaded view.
+
+    **B. The 3-axis debts the axes stand on (5 slices).** (1) The swept
+    field in the check pipeline, a debt since item 2: a move check that
+    reads the voxel field, beside the declared one, agreeing on every
+    fixture. (2) Cut against model: the simulated stock coloured where it
+    stands proud of the part or cuts into it, the same numbers printed by
+    the CLI. This is the project lead's view. (3) `travel_z` and a tool
+    length in the `machine` file. (4) One rotation type behind the six
+    `up=` words; no golden moves. (5) Stale docs: `CHECKLIST.md` cites a
+    decision that no longer exists, `AGENT.md` lacks `schedule`. Left out
+    on purpose: the 3-axis tilted face (rows 1.2, 2.9), which phase C gets
+    as a flat floor on a tilted plane; a bull-nose endmill, wanted but
+    blocking nothing.
+
+    **C. Indexed five-axis, 3+2 (10 slices).** The tool tilts, stops, and
+    a 3-axis op runs on the tilted plane; every existing emitter is reused
+    as it is. (0) The proposal: the grammar for a tilted work plane in one
+    project, the rotary words, the three reversals. (1) `up=` takes any
+    direction for a separate-project setup: an angle plate or sine vise on
+    a 3-axis machine, no rotary word yet. (2) The voxel tool carries its
+    plane, so a tilted cut is swept and seen. (3) Several planes in one
+    project, each op said to be on one. (4) The `machine` file declares
+    its rotary axes, their limits and centres; the engine solves the two
+    angles or refuses by name. (5) The program: a full retract, the turn,
+    the tilted-plane block, and the safety lint's new rule for it. (6)
+    Reach, holder and fixture checks on a tilted tool, each declining by
+    name until it is built. (7) `TiltedBore` is cut, on `tilted_bore.cam`
+    and the tube pocket. (8) Import: an oblique face or a tilted bore
+    proposes with its plane instead of landing in the residue, and import
+    ranks directions by what each reaches. (9) The window: the plane's
+    triad, the tool tilted, the Outline grouped by plane. Closes on the
+    ribbed disc's 136 faces under its heads, or the user's block in one
+    program where it took three.
+
+    **D. Simultaneous five-axis (12 slices).** (1) A move carries a tool
+    direction; 3-axis text is byte for byte what it was. (2) The swept
+    field between two directions, sampled a cell apart, said so. (3) The
+    program in part coordinates with tool-centre-point control (G43.4);
+    a machine without it is refused, since computing machine coordinates
+    in a post would be the fixer principle 6 forbids. (4) The emitted
+    program checked: rotary limits, turns near the vertical, the chord a
+    rotary move really makes. (5–6) A ball leaned off its tip on the
+    surfaces whose normals are exact (sphere, cone, torus, revolve, patch),
+    the lean a key and a sentence. (7–8) The flank of an endmill along a
+    draft wall or a cone. (9) The undercut rows `CHECKLIST.md` calls
+    unrepresentable: below a sphere's equator, under a torus. (10) The
+    whole tool against part, stock and fixture at every direction. (11)
+    The machine drawn: table and head as declared boxes and cylinders,
+    turning under playback. (12) The rows and the taxonomy brought up to
+    date. Not in it: impellers, gears, a tool axis chosen to dodge a
+    collision by itself (the axis always follows a stated rule and the op
+    refuses where the rule fouls), machines without tool-centre-point.
+
+    Points where the plan is checked against what was learned: at the end
+    of A (is the picture enough to lead from), at C0 (the grammar), at C4
+    (which machine: no rotary word is written until a real controller is
+    named), and at the end of C (whether D is still wanted, and which of
+    its op families first).
+
 ## Debts
 
 - **The capture box** on the acrylic window waits on an egui release carrying
