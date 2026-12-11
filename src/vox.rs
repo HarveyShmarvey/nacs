@@ -84,7 +84,7 @@ const SLOPE_SAMPLES: usize = 9;
 // now (one home beside the writer whose rounding justifies its magnitude);
 // this file's stamp math shares it through the import above.
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum PathK {
     /// Vertical or zero-length travel: the lowest instance contains every
     /// higher one (the rod is semi-infinite upward), so the union IS the tool
@@ -107,6 +107,7 @@ enum PathK {
     Slope { a: [f64; 3], b: [f64; 3] },
 }
 
+#[derive(Clone, PartialEq)]
 struct Stamp {
     /// The op (0-based `run` index) whose move swept this. Carried so a
     /// violated cell can name the op that cut it by re-evaluating the built
@@ -680,6 +681,7 @@ impl Stamp {
 
 // ---- the field ---------------------------------------------------------------
 
+#[derive(Clone)]
 enum Node {
     Air,
     Material,
@@ -696,6 +698,24 @@ pub struct IsoSurface {
     pub verts: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
+}
+
+/// One brick's share of the surface (`VoxField::iso_pieces`): vertices in
+/// world millimetres with their normals and the lattice cube each stands
+/// in, and triangles indexing them. A vertex on a brick's face is in both
+/// bricks' pieces, at the same place.
+#[derive(Debug, Default)]
+pub struct IsoPiece {
+    pub cubes: Vec<[i32; 3]>,
+    pub verts: Vec<[f64; 3]>,
+    pub normals: Vec<[f64; 3]>,
+    pub tris: Vec<[u32; 3]>,
+}
+
+/// The surface in pieces, keyed by each brick's lowest lattice cell.
+#[derive(Debug, Default)]
+pub struct IsoPieces {
+    pub pieces: std::collections::BTreeMap<[usize; 3], std::sync::Arc<IsoPiece>>,
 }
 
 /// Every leaf brick with the lattice index of its minimum corner. Collapsed
@@ -716,6 +736,28 @@ fn each_leaf(node: &Node, min: [usize; 3], node_cells: usize, f: &mut impl FnMut
             }
         }
         Node::Air | Node::Material => {}
+    }
+}
+
+/// Where two fields of one program differ: the stamps one has and the
+/// other lacks. `None` is everywhere (no earlier field, or one of another
+/// program).
+pub struct Dirty(Option<Vec<Stamp>>);
+
+impl Dirty {
+    /// Whether a value within `reach` of the box `lo..hi` may differ
+    /// between the two fields. A stamp's distance is 1-Lipschitz, so one
+    /// that reads more than the truncation distance plus the box's
+    /// half-diagonal at the box's centre reads past truncation all through
+    /// it, and a stamp past truncation moves no stored value: the bound the
+    /// octree's own culling leans on, taken from the stamp's distance and
+    /// not only its box, so a long diagonal move dirties its own track.
+    fn touches(&self, lo: [f64; 3], hi: [f64; 3], reach: f64) -> bool {
+        let Some(stamps) = &self.0 else { return true };
+        let c = [0, 1, 2].map(|a| (lo[a] + hi[a]) * 0.5);
+        let half_diag = 0.5 * (0..3).map(|a| (hi[a] - lo[a]).powi(2)).sum::<f64>().sqrt();
+        let pad = reach + half_diag;
+        stamps.iter().any(|s| s.intersects(lo, hi, pad + s.eps) && s.d_swept(c[0], c[1], c[2]) <= pad + s.eps)
     }
 }
 
@@ -752,6 +794,11 @@ pub struct VoxField {
     /// picks the passes…", slice 0: the before-this-op state is what
     /// `strategy=rest` will select against.
     prefix_ops: usize,
+    /// `input_hash` at prefix 0: the cell, the stock, the tools and the air
+    /// before any op. Two fields with one ground differ only in their
+    /// stamps. Zero on a field loaded from a cache, which has no stamps to
+    /// compare.
+    ground: u64,
     /// The FNV-1a hash of everything the field is a function of (the resolved
     /// cell, the stock, the tool table, the stamped PREFIX — each op's moves
     /// and stamp bindings — and the format version) — computed at build,
@@ -841,6 +888,22 @@ impl VoxField {
         through: Option<usize>,
         cell: Option<f64>,
     ) -> Result<VoxField, String> {
+        Self::build_prefix_moves_from(None, p, emissions, op_idx, through, cell).map(|(f, _)| f)
+    }
+
+    /// `build_prefix_moves` with the field of another cursor position in
+    /// hand. Where `prev` is of the same program at the same cell, only the
+    /// parts of the octree within reach of a stamp the two do not share are
+    /// built; the rest is copied. The answer is the field a build from
+    /// nothing gives, value for value, and with it where the two differ.
+    pub fn build_prefix_moves_from(
+        prev: Option<&VoxField>,
+        p: &Part,
+        emissions: &[gcode::OpEmission],
+        op_idx: usize,
+        through: Option<usize>,
+        cell: Option<f64>,
+    ) -> Result<(VoxField, Dirty), String> {
         let s = &p.stock;
         let (cells, cell_mm) = resolve_cells(s, cell)?;
         let tau = TAU_CELLS * cell_mm;
@@ -877,14 +940,23 @@ impl VoxField {
             earlier_air,
             stock: s.clone(),
             prefix_ops: op_idx,
+            ground: self::input_hash(p, cell_mm, emissions, 0),
             input_hash,
             upward_closed,
             incomplete_reasons,
         };
-        let n = field.stamps.as_ref().map_or(0, |v| v.len());
-        let idx: Vec<usize> = (0..n).collect();
-        field.root = field.build_node(field.origin, field.cells, &idx);
-        Ok(field)
+        let stamps = field.stamps.as_deref().unwrap_or(&[]);
+        let idx: Vec<usize> = (0..stamps.len()).collect();
+        let old = prev.and_then(|o| Some((o, o.stamps.as_deref()?))).filter(|(o, _)| o.ground == field.ground && o.cells == field.cells);
+        let dirty = match old {
+            Some((_, old_stamps)) => {
+                let shared = stamps.iter().zip(old_stamps).take_while(|(a, b)| a == b).count();
+                Dirty(Some(stamps[shared..].iter().chain(&old_stamps[shared..]).cloned().collect()))
+            }
+            None => Dirty(None),
+        };
+        field.root = field.build_node(field.origin, field.cells, &idx, old.map(|(o, _)| (&o.root, &dirty)));
+        Ok((field, dirty))
     }
 
     /// The stock as material: the blank's signed distance, negative inside —
@@ -989,10 +1061,18 @@ impl VoxField {
         Some(self.raw_value(px, py, pz, &idx).clamp(-self.tau, self.tau) as f32)
     }
 
-    fn build_node(&self, min: [f64; 3], node_cells: usize, stamps: &[usize]) -> Node {
+    /// `old` is the same cube of an earlier field and where the two fields
+    /// differ: a cube out of reach of every difference is that field's,
+    /// copied.
+    fn build_node(&self, min: [f64; 3], node_cells: usize, stamps: &[usize], old: Option<(&Node, &Dirty)>) -> Node {
         let side = node_cells as f64 * self.cell;
         let half_diag = side * 0.5 * 3f64.sqrt();
         let hi = [min[0] + side, min[1] + side, min[2] + side];
+        if let Some((node, dirty)) = old {
+            if !dirty.touches(min, hi, self.tau) {
+                return node.clone();
+            }
+        }
 
         // Culling is exact under truncation: an excluded stamp satisfies
         // d > tau + half_diag + eps everywhere in the cube (sweep ⊆ aabb and
@@ -1048,7 +1128,11 @@ impl VoxField {
                 min[1] + if oct & 2 != 0 { hs } else { 0.0 },
                 min[2] + if oct & 4 != 0 { hs } else { 0.0 },
             ];
-            children.push(self.build_node(omin, half_cells, &local));
+            let old = match old {
+                Some((Node::Branch(ch), dirty)) => Some((&ch[oct], dirty)),
+                _ => None,
+            };
+            children.push(self.build_node(omin, half_cells, &local, old));
         }
         let arr: [Node; 8] = match children.try_into() {
             Ok(a) => a,
@@ -1256,15 +1340,38 @@ impl VoxField {
     /// DRAWN from it is the view's decision and is made in `view::sim_iso`
     /// where the wording for declining already lives.
     pub fn iso_surface(&self) -> IsoSurface {
-        use std::collections::HashMap;
+        // The pieces, welded: a lattice cube two bricks both place a vertex
+        // in gets one vertex, so the mesh is indexed and closed.
+        let pieces = self.iso_pieces(None);
+        let mut vert_of: std::collections::HashMap<[i32; 3], u32> = std::collections::HashMap::new();
+        let mut out = IsoSurface::default();
+        for piece in pieces.pieces.values() {
+            let at: Vec<u32> = (0..piece.verts.len())
+                .map(|n| {
+                    *vert_of.entry(piece.cubes[n]).or_insert_with(|| {
+                        out.verts.push(piece.verts[n]);
+                        out.normals.push(piece.normals[n]);
+                        out.verts.len() as u32 - 1
+                    })
+                })
+                .collect();
+            out.tris.extend(piece.tris.iter().map(|t| [at[t[0] as usize], at[t[1] as usize], at[t[2] as usize]]));
+        }
+        out
+    }
 
-        // Pass 1 — place one vertex per straddling cube. Keyed by the cube's
-        // minimum corner, which is what the quads look up by, and which makes
-        // the weld automatic: two bricks naming the same boundary cube get
-        // the same vertex rather than a crack.
-        let mut vert_of: HashMap<[i32; 3], u32> = HashMap::new();
-        let mut verts: Vec<[f64; 3]> = Vec::new();
-
+    /// The surface a brick at a time: for every leaf brick, the quads of
+    /// the lattice edges that start in it, with the vertices they use.
+    /// With an earlier field's pieces and where this field differs from it
+    /// (`build_prefix_moves_from`), a brick out of reach of every
+    /// difference keeps its piece, shared and not copied.
+    ///
+    /// Each crossing edge is in exactly one piece. Its two samples differ
+    /// by at most a cell, so both are inside the truncation band and both
+    /// are in bricks: the edge belongs to the brick of its lower end. The
+    /// one exception is an edge that starts outside the root cube, which
+    /// reads `+tau` by fiat; it belongs to the brick of its upper end.
+    pub fn iso_pieces(&self, prev: Option<(&IsoPieces, &Dirty)>) -> IsoPieces {
         // The 12 edges of a cube as (corner, corner), corners indexed
         // x-fastest exactly as the bricks are.
         const EDGES: [(usize, usize); 12] = [
@@ -1276,160 +1383,114 @@ impl VoxField {
             [0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0],
             [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1],
         ];
-
         let mut leaves: Vec<[usize; 3]> = Vec::new();
         each_leaf(&self.root, [0; 3], self.cells, &mut |min, _brick| leaves.push(min));
-
-        for lmin in &leaves {
-            let blk = self.leaf_block(*lmin);
-            let at = |di: i32, dj: i32, dk: i32| -> f32 {
-                blk[(((dk + 1) * 10 + (dj + 1)) * 10 + (di + 1)) as usize]
-            };
-            for dk in -1..8i32 {
-                for dj in -1..8i32 {
-                    for di in -1..8i32 {
-                        let c = [
-                            lmin[0] as i32 + di,
-                            lmin[1] as i32 + dj,
-                            lmin[2] as i32 + dk,
-                        ];
-                        if vert_of.contains_key(&c) {
-                            continue;
-                        }
-                        let mut v = [0f32; 8];
-                        let mut neg = 0;
-                        for (n, off) in CORNER.iter().enumerate() {
-                            v[n] = at(di + off[0], dj + off[1], dk + off[2]);
-                            if v[n] < 0.0 {
-                                neg += 1;
-                            }
-                        }
-                        if neg == 0 || neg == 8 {
-                            continue;
-                        }
-                        // The centroid of this cube's crossings, in lattice
-                        // coordinates relative to the cube's min corner.
-                        let mut acc = [0f64; 3];
-                        let mut n_cross = 0f64;
-                        for (a, b) in EDGES {
-                            let (va, vb) = (f64::from(v[a]), f64::from(v[b]));
-                            if (va < 0.0) == (vb < 0.0) {
-                                continue;
-                            }
-                            // va != vb is guaranteed: the signs differ.
-                            let t = va / (va - vb);
-                            for ax in 0..3 {
-                                let (ca, cb) = (f64::from(CORNER[a][ax]), f64::from(CORNER[b][ax]));
-                                acc[ax] += ca + t * (cb - ca);
-                            }
-                            n_cross += 1.0;
-                        }
-                        let p = [
-                            f64::from(c[0]) + acc[0] / n_cross,
-                            f64::from(c[1]) + acc[1] / n_cross,
-                            f64::from(c[2]) + acc[2] / n_cross,
-                        ];
-                        vert_of.insert(c, verts.len() as u32);
-                        verts.push(self.lattice_point(p));
-                    }
+        let mut pieces = std::collections::BTreeMap::new();
+        for lmin in leaves {
+            if let Some((old, dirty)) = prev {
+                // A piece reads its brick's samples, one cell past them for
+                // the cubes, and one more for the normals: three cells a
+                // side, under six along the diagonal.
+                let lo = [0, 1, 2].map(|a| self.origin[a] + lmin[a] as f64 * self.cell);
+                let hi = lo.map(|v| v + 8.0 * self.cell);
+                if let (Some(piece), false) = (old.pieces.get(&lmin), dirty.touches(lo, hi, self.tau + 6.0 * self.cell)) {
+                    pieces.insert(lmin, piece.clone());
+                    continue;
                 }
             }
-        }
-
-        // Pass 2 — one quad per sign-changing lattice edge, wound so the
-        // normal points OUT of material (toward increasing value). The four
-        // cubes around an axis-`a` edge sit at the four combinations of -1/0
-        // in the other two axes; taking them in (b,c) order (-1,-1), (0,-1),
-        // (0,0), (-1,0) traverses +b then +c then -b, whose first two edges
-        // cross to +a — so that order IS the outward winding when the
-        // material lies on the low side, and its reverse when it does not.
-        let mut tris: Vec<[u32; 3]> = Vec::new();
-        let mut seen_edge: HashMap<([i32; 3], u8), ()> = HashMap::new();
-        for lmin in &leaves {
-            let blk = self.leaf_block(*lmin);
-            let at = |di: i32, dj: i32, dk: i32| -> f32 {
-                blk[(((dk + 1) * 10 + (dj + 1)) * 10 + (di + 1)) as usize]
-            };
-            for dk in -1..8i32 {
-                for dj in -1..8i32 {
-                    for di in -1..8i32 {
-                        let s = [
-                            lmin[0] as i32 + di,
-                            lmin[1] as i32 + dj,
-                            lmin[2] as i32 + dk,
-                        ];
-                        for a in 0..3usize {
-                            let mut d1 = [di, dj, dk];
-                            d1[a] += 1;
-                            let v0 = at(di, dj, dk);
-                            let v1 = at(d1[0], d1[1], d1[2]);
-                            // Sign FIRST, dedup second. The shell makes
-                            // neighbouring bricks revisit each other's edges,
-                            // so a dedup is required — but deduping every
-                            // edge instead of every CROSSING edge means
-                            // millions of map writes to keep a hundred
-                            // thousand, and the overwhelming majority of
-                            // lattice edges never cross anything.
-                            if (v0 < 0.0) == (v1 < 0.0) {
-                                continue;
-                            }
-                            if seen_edge.insert((s, a as u8), ()).is_some() {
-                                continue;
-                            }
-                            let (b, c) = ((a + 1) % 3, (a + 2) % 3);
-                            let mut cube = [[0i32; 3]; 4];
-                            for (n, (ob, oc)) in [(-1, -1), (0, -1), (0, 0), (-1, 0)].iter().enumerate() {
-                                let mut q = s;
-                                q[b] += ob;
-                                q[c] += oc;
-                                cube[n] = q;
-                            }
-                            let idx: Option<Vec<u32>> =
-                                cube.iter().map(|q| vert_of.get(q).copied()).collect();
-                            // Every cube around a sign-changing edge straddles
-                            // by construction, so a miss means the edge left
-                            // the root — a boundary the stock should never
-                            // reach, and a hole is the honest answer if it does.
-                            let Some(q) = idx else { continue };
-                            let (x, y, z, w) = if v0 < 0.0 {
-                                (q[0], q[1], q[2], q[3])
-                            } else {
-                                (q[0], q[3], q[2], q[1])
-                            };
-                            tris.push([x, y, z]);
-                            tris.push([x, z, w]);
-                        }
-                    }
+            let blk = self.leaf_block(lmin);
+            let at = |di: i32, dj: i32, dk: i32| -> f32 { blk[(((dk + 1) * 10 + (dj + 1)) * 10 + (di + 1)) as usize] };
+            let mut piece = IsoPiece::default();
+            // The vertex of each cube from one cell before the brick to its
+            // last cell, placed when a quad first asks for it.
+            let mut vert_of = [u32::MAX; 729];
+            let mut vertex = |piece: &mut IsoPiece, d: [i32; 3]| -> u32 {
+                let slot = (((d[2] + 1) * 9 + (d[1] + 1)) * 9 + (d[0] + 1)) as usize;
+                if vert_of[slot] != u32::MAX {
+                    return vert_of[slot];
                 }
-            }
-        }
-
-        // Normals from the field's own gradient, by central difference at one
-        // cell — the surface's slope is the SDF's slope, so the shading is a
-        // reading of the field rather than a reconstruction from the
-        // triangles (which is what made the heightfield's terraces unshadeable).
-        let h = self.cell;
-        let normals: Vec<[f64; 3]> = verts
-            .iter()
-            .map(|p| {
+                let mut v = [0f32; 8];
+                for (n, off) in CORNER.iter().enumerate() {
+                    v[n] = at(d[0] + off[0], d[1] + off[1], d[2] + off[2]);
+                }
+                // The centroid of this cube's crossings, in lattice
+                // coordinates relative to the cube's min corner.
+                let mut acc = [0f64; 3];
+                let mut n_cross = 0f64;
+                for (a, b) in EDGES {
+                    let (va, vb) = (f64::from(v[a]), f64::from(v[b]));
+                    if (va < 0.0) == (vb < 0.0) {
+                        continue;
+                    }
+                    // va != vb is guaranteed: the signs differ.
+                    let t = va / (va - vb);
+                    for ax in 0..3 {
+                        let (ca, cb) = (f64::from(CORNER[a][ax]), f64::from(CORNER[b][ax]));
+                        acc[ax] += ca + t * (cb - ca);
+                    }
+                    n_cross += 1.0;
+                }
+                let c = [lmin[0] as i32 + d[0], lmin[1] as i32 + d[1], lmin[2] as i32 + d[2]];
+                let p = self.lattice_point([0, 1, 2].map(|ax| f64::from(c[ax]) + acc[ax] / n_cross));
+                // The normal is the field's own slope at the vertex, by
+                // central difference at one cell: a reading of the field,
+                // not a reconstruction from the triangles.
+                let h = self.cell;
                 let g = [
                     f64::from(self.value(p[0] + h, p[1], p[2]) - self.value(p[0] - h, p[1], p[2])),
                     f64::from(self.value(p[0], p[1] + h, p[2]) - self.value(p[0], p[1] - h, p[2])),
                     f64::from(self.value(p[0], p[1], p[2] + h) - self.value(p[0], p[1], p[2] - h)),
                 ];
                 let n = (g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).sqrt();
-                if n > 0.0 {
-                    [g[0] / n, g[1] / n, g[2] / n]
-                } else {
-                    // A plateau in the truncated field (every neighbour
-                    // clamped) has no slope to read; +Z is the drawing
-                    // convention's up and never a silent NaN.
-                    [0.0, 0.0, 1.0]
+                // A plateau in the truncated field has no slope to read;
+                // +Z is the drawing's up and never a silent NaN.
+                piece.normals.push(if n > 0.0 { [g[0] / n, g[1] / n, g[2] / n] } else { [0.0, 0.0, 1.0] });
+                piece.cubes.push(c);
+                piece.verts.push(p);
+                vert_of[slot] = piece.verts.len() as u32 - 1;
+                vert_of[slot]
+            };
+            for a in 0..3usize {
+                // An edge along `a` that starts one cell before the brick is
+                // this brick's only where that cell is outside the root.
+                let first = if lmin[a] == 0 { -1 } else { 0 };
+                let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+                for da in first..8i32 {
+                    for db in 0..8i32 {
+                        for dc in 0..8i32 {
+                            let mut d = [0i32; 3];
+                            d[a] = da;
+                            d[b] = db;
+                            d[c] = dc;
+                            let mut d1 = d;
+                            d1[a] += 1;
+                            let v0 = at(d[0], d[1], d[2]);
+                            let v1 = at(d1[0], d1[1], d1[2]);
+                            if (v0 < 0.0) == (v1 < 0.0) {
+                                continue;
+                            }
+                            // One quad, joining the four cubes around the
+                            // edge, wound so the normal points out of
+                            // material: taking them in (b,c) order (-1,-1),
+                            // (0,-1), (0,0), (-1,0) is the outward winding
+                            // when the material is on the low side, and its
+                            // reverse when it is not.
+                            let q = [(-1, -1), (0, -1), (0, 0), (-1, 0)].map(|(ob, oc)| {
+                                let mut cube = d;
+                                cube[b] += ob;
+                                cube[c] += oc;
+                                vertex(&mut piece, cube)
+                            });
+                            let (x, y, z, w) = if v0 < 0.0 { (q[0], q[1], q[2], q[3]) } else { (q[0], q[3], q[2], q[1]) };
+                            piece.tris.push([x, y, z]);
+                            piece.tris.push([x, z, w]);
+                        }
+                    }
                 }
-            })
-            .collect();
-
-        IsoSurface { verts, normals, tris }
+            }
+            pieces.insert(lmin, std::sync::Arc::new(piece));
+        }
+        IsoPieces { pieces }
     }
 
     /// The field's form of the foul lint's body test: does a tool body
@@ -2565,6 +2626,7 @@ impl VoxField {
                 material: None,
             },
             prefix_ops,
+            ground: 0,
             input_hash,
             upward_closed,
             incomplete_reasons,

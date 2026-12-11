@@ -1320,6 +1320,23 @@ pub struct StockSurface {
     pub id: u64,
     /// The field's cell, mm: how far the surface may stand off the true cut.
     pub cell: f64,
+    /// The field and the surface's pieces this mesh was put together from,
+    /// kept so the next cursor position builds only what differs
+    /// (`stock_surface_step`). `None` on the imported model.
+    pub carry: Option<StockCarry>,
+}
+
+/// What one stock surface hands the next: its field, and its surface a
+/// brick at a time.
+pub struct StockCarry {
+    field: VoxField,
+    pieces: crate::vox::IsoPieces,
+}
+
+impl std::fmt::Debug for StockCarry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "StockCarry({} pieces)", self.pieces.pieces.len())
+    }
 }
 
 /// How far toward the viewer, in cells of the field, a line is moved before
@@ -1369,7 +1386,7 @@ impl StockSurface {
 /// stock thinner than a cell holds no sample to read.
 pub fn stock_surface(p: &Part, cell: Option<f64>) -> Result<StockSurface, String> {
     let field = VoxField::build_with_cell(p, cell)?;
-    stock_surface_of(field)
+    stock_surface_of(field, None)
 }
 
 /// The swept stock after the first `k` ops — the field's own prefix
@@ -1381,7 +1398,18 @@ pub fn stock_surface(p: &Part, cell: Option<f64>) -> Result<StockSurface, String
 /// the ops before it whole, that op through the move
 /// (`VoxField::build_prefix_moves`).
 pub fn stock_surface_prefix(p: &Part, emitted_moves: &[OpEmission], k: usize, block: Option<usize>, cell: Option<f64>) -> Result<StockSurface, String> {
-    let field = match (block, k.checked_sub(1)) {
+    stock_surface_step(None, p, emitted_moves, k, block, cell)
+}
+
+/// `stock_surface_prefix` with the surface of another cursor position of
+/// the same program in hand: the field and the mesh are built only within
+/// reach of the moves the two positions do not share, and the rest is
+/// kept. The same surface as a build from nothing, in the time the step's
+/// own moves take.
+pub fn stock_surface_step(prev: Option<&StockSurface>, p: &Part, emitted_moves: &[OpEmission], k: usize, block: Option<usize>, cell: Option<f64>) -> Result<StockSurface, String> {
+    let carry = prev.and_then(|s| s.carry.as_ref());
+    let old = carry.map(|c| &c.field);
+    let (field, dirty) = match (block, k.checked_sub(1)) {
         (Some(b), Some(on)) => {
             // The walker's bound is an index into the channel it walks —
             // the resolved one under control comp, where the text's move
@@ -1391,14 +1419,14 @@ pub fn stock_surface_prefix(p: &Part, emitted_moves: &[OpEmission], k: usize, bl
                 _ => Some(b),
             };
             match through {
-                Some(r) => VoxField::build_prefix_moves(p, emitted_moves, on, Some(r), cell)?,
+                Some(r) => VoxField::build_prefix_moves_from(old, p, emitted_moves, on, Some(r), cell)?,
                 // No foot to stand on: the stock before the op, whole.
-                None => VoxField::build_prefix_from_emissions(p, emitted_moves, on, cell)?,
+                None => VoxField::build_prefix_moves_from(old, p, emitted_moves, on, None, cell)?,
             }
         }
-        _ => VoxField::build_prefix_from_emissions(p, emitted_moves, k, cell)?,
+        _ => VoxField::build_prefix_moves_from(old, p, emitted_moves, k, None, cell)?,
     };
-    stock_surface_of(field)
+    stock_surface_of(field, carry.map(|c| (&c.pieces, &dirty)))
 }
 
 /// The angle between two facets, as a cosine, past which the edge they share
@@ -1474,50 +1502,45 @@ pub fn model_surface(path: &std::path::Path) -> Result<StockSurface, String> {
         h.finish()
     };
     let n = verts.len() as u32;
-    Ok(StockSurface { verts, tris: (0..n).collect(), center, radius, id, cell: 0.0 })
+    Ok(StockSurface { verts, tris: (0..n).collect(), center, radius, id, cell: 0.0, carry: None })
 }
 
-fn stock_surface_of(field: VoxField) -> Result<StockSurface, String> {
+fn stock_surface_of(field: VoxField, prev: Option<(&crate::vox::IsoPieces, &crate::vox::Dirty)>) -> Result<StockSurface, String> {
     if !field.complete() {
         return Err(format!(
             "Stock simulation unavailable — the sweep is incomplete: {}",
             field.incomplete_reasons.join("; ")
         ));
     }
-    let iso = field.iso_surface();
-    if iso.verts.is_empty() {
+    let pieces = field.iso_pieces(prev);
+    let n: usize = pieces.pieces.values().map(|p| p.verts.len()).sum();
+    if n == 0 {
         return Err(String::from(
             "stock sim declined — the field holds no surface to draw: the stock may be thinner than one cell, so no cell centre lies inside it to sample",
         ));
     }
+    // The pieces end to end. A vertex two bricks share is in the buffer
+    // twice, at one place with one normal, so nothing shows.
     let mut lo = [f64::MAX; 3];
     let mut hi = [f64::MIN; 3];
-    for v in &iso.verts {
-        for a in 0..3 {
-            lo[a] = lo[a].min(v[a]);
-            hi[a] = hi[a].max(v[a]);
+    let mut verts: Vec<[f32; 6]> = Vec::with_capacity(n);
+    let mut tris: Vec<u32> = Vec::with_capacity(pieces.pieces.values().map(|p| p.tris.len() * 3).sum());
+    for piece in pieces.pieces.values() {
+        let base = verts.len() as u32;
+        for (v, nm) in piece.verts.iter().zip(&piece.normals) {
+            for a in 0..3 {
+                lo[a] = lo[a].min(v[a]);
+                hi[a] = hi[a].max(v[a]);
+            }
+            verts.push([v[0] as f32, v[1] as f32, v[2] as f32, nm[0] as f32, nm[1] as f32, nm[2] as f32]);
         }
+        tris.extend(piece.tris.iter().flat_map(|t| t.iter().map(move |i| base + i)));
     }
     let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
-    let radius = iso
-        .verts
-        .iter()
-        .map(|v| {
-            ((v[0] - center[0]).powi(2) + (v[1] - center[1]).powi(2) + (v[2] - center[2]).powi(2))
-                .sqrt()
-        })
-        .fold(0.0f64, f64::max);
-
-    let verts = iso
-        .verts
-        .iter()
-        .zip(iso.normals.iter())
-        .map(|(p, n)| {
-            [p[0] as f32, p[1] as f32, p[2] as f32, n[0] as f32, n[1] as f32, n[2] as f32]
-        })
-        .collect();
-    let tris = iso.tris.iter().flat_map(|t| t.iter().copied()).collect();
-    Ok(StockSurface { verts, tris, center, radius, id: field.id(), cell: field.cell() })
+    // The sphere round the surface's box: a bound, which is all the depth
+    // range asks of it.
+    let radius = 0.5 * ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+    Ok(StockSurface { verts, tris, center, radius, id: field.id(), cell: field.cell(), carry: Some(StockCarry { field, pieces }) })
 }
 
 // ---- the two stocks, and time -----------------------------------------------
@@ -5148,6 +5171,21 @@ pub fn git_chip(project_path: &str, head: Option<&Result<GitHead, String>>) -> (
         ),
         Some(Err(why)) => (name.clone(), format!("{name} — no branch to show: {why}")),
     }
+}
+
+/// The chip cut to `room` characters, the middle given up for `…`: the
+/// project's name leads and the branch's end and its `*` stay. A long
+/// branch name in a narrow window otherwise pushed the center over the
+/// sidebar's edge.
+pub fn chip_fitted(chip: &str, room: usize) -> String {
+    let chars: Vec<char> = chip.chars().collect();
+    let room = room.max(8);
+    if chars.len() <= room {
+        return chip.to_string();
+    }
+    let tail = (room - 1) / 2;
+    let head = room - 1 - tail;
+    chars[..head].iter().chain(['…'].iter()).chain(&chars[chars.len() - tail..]).collect()
 }
 
 /// The Review pane's hint when no report stands (Phase 50 slice 10):

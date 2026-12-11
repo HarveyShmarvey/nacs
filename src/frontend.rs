@@ -3766,6 +3766,9 @@ impl ViewApp {
                     }
                     ui.separator();
                 }
+                // The chip takes the room the row has left, at about seven
+                // points a character, and no more; its hover says the rest.
+                let chip = view::chip_fitted(&chip, ((ui.available_width() - 24.0) / 7.0).max(0.0) as usize);
                 let r = ui.menu_button(egui::RichText::new(chip).weak(), |ui| {
                     for (id, label) in view::GIT_DOORS {
                         if ui.button(*label).on_hover_text(view::door_hover(id, view::action(id).map_or("", |a| a.sentence))).clicked() {
@@ -7550,10 +7553,11 @@ impl ViewApp {
         // §5.6, Phase 52 slice 6): the surface follows the move the
         // program names, rebuilt on the worker; one build at a time, so a
         // drag coalesces into the last position.
-        if self.sim.is_some() && (self.sim_cursor != self.op_cursor || self.sim_block != self.block_cursor) && self.sim_rx.is_none() {
-            self.sim = None;
-        }
-        if self.sim.is_none() && self.sim_rx.is_none() {
+        // The surface in hand stays drawn while the next is built, and is
+        // what the next is built from (slice A5): only what the step's
+        // moves reach is worked again.
+        let stale = self.sim.is_some() && (self.sim_cursor != self.op_cursor || self.sim_block != self.block_cursor);
+        if (self.sim.is_none() || stale) && self.sim_rx.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             let part = self.part.clone();
             let emitted_moves = self.emitted_moves.clone();
@@ -7561,8 +7565,12 @@ impl ViewApp {
             let block = self.block_cursor;
             self.sim_cursor = k;
             self.sim_block = block;
+            let prev = match &self.sim {
+                Some(Ok(s)) => Some(s.clone()),
+                _ => None,
+            };
             std::thread::spawn(move || {
-                let _ = tx.send(view::stock_surface_prefix(&part, &emitted_moves, k, block, None).map(std::sync::Arc::new));
+                let _ = tx.send(view::stock_surface_step(prev.as_deref(), &part, &emitted_moves, k, block, None).map(std::sync::Arc::new));
             });
             self.sim_rx = Some(rx);
         }
