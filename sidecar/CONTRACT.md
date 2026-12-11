@@ -105,6 +105,12 @@ Outputs, written into `<outdir>/`:
 |-----------------|---------------------|---------------------------------------------|
 | `report.json`   | always on success   | the total-accounting recognition report     |
 | `proposed.part` | when ≥ 1 proposal   | `feature` lines ready for human review      |
+| `model.stl`     | when the mesher succeeds | the whole solid as triangles, for the window's Model layer |
+
+`model.stl` is a picture, not a contract: ASCII STL in the frame `--up` and
+`--origin` leave the model in, facets within 0.1 mm of the surface. Nothing
+is machined or measured from it, its bytes are not pinned by a golden, and a
+model the mesher refuses still imports (one warning line on stderr).
 
 stdout: a one-line summary (`N faces: P proposed, U unsupported`).
 Errors: one-line stderr, nonzero exit, **no partial output files** — the same

@@ -2350,7 +2350,8 @@ fn test_the_modes_are_retired_and_their_keys_are_free() {
     assert!(view::palette_matches("defaults").iter().any(|m| m.id == "layout.revert"));
     assert!(view::action("mode.revert").is_none());
     let help = view::help_lines().join("\n");
-    assert!(!help.contains("mode"), "the help says nothing about modes: {help}");
+    // The word, not the letters: the Model layer is no mode.
+    assert!(!help.split(|c: char| !c.is_alphanumeric()).any(|w| matches!(w.to_lowercase().as_str(), "mode" | "modes")), "the help says nothing about modes: {help}");
 }
 
 /// The one place the window chooses a view without being asked, and it
@@ -3695,7 +3696,7 @@ fn test_the_workspace_file_carries_the_layers_additively() {
     l.apply(DockAction::Layer(Layer::SimulatedStock, true));
     l.apply(DockAction::Layer(Layer::Annotations, false));
     let text = l.render();
-    assert!(text.contains("\nlayers outlines,toolpaths,removal_boundaries,stock_simulation,fixtures,tool\n"), "{text}");
+    assert!(text.contains("\nlayers outlines,toolpaths,removal_boundaries,stock_simulation,fixtures,tool,model\n"), "{text}");
     assert_eq!(Layout::parse(&text).layers, l.layers);
     assert_eq!(Layout::parse("layers toolpaths,unicorn\n").layers, Layers::from_on(&[Layer::Toolpaths]));
     assert_eq!(Layout::parse("sidebar.open true\n").layers, Layers::default(), "no line, the default");
@@ -7562,4 +7563,34 @@ fn an_imports_origin_is_three_words_and_a_sentence() {
     // A second setup has an origin of its own, read on the given blank.
     let second = ImportSetup::from_words(["origin=min,min,max", "given=../front.cam"].into_iter());
     assert_eq!(second.args().unwrap(), ["--origin", "min,min,max"]);
+}
+
+/// ROADMAP item 10, phase A slice 4: the imported model's triangles as the
+/// window draws them. A flat face keeps its own normal up to its edge, and
+/// the round wall's facets share theirs, so the wall reads round.
+#[test]
+fn test_the_model_surface_is_sharp_at_an_edge_and_smooth_round_a_wall() {
+    let t = std::time::Instant::now();
+    let m = view::model_surface(std::path::Path::new("tests/fixtures/disc_step.model.stl")).expect("the model reads");
+    println!("model_surface: {} triangles in {:?}", m.tris.len() / 3, t.elapsed());
+    assert_eq!(m.tris.len(), m.verts.len(), "a vertex a corner");
+    assert!((m.radius - 86.1).abs() < 0.5 && (m.center[2] - 15.0).abs() < 1e-6, "the sphere round the disc's box: {:?} {}", m.center, m.radius);
+    let (mut top, mut wall) = (0, 0);
+    for tri in m.verts.chunks(3) {
+        let flat_top = tri.iter().all(|v| v[2] == 30.0);
+        for v in tri {
+            let r = (v[0] * v[0] + v[1] * v[1]).sqrt();
+            if flat_top {
+                assert!(v[5] > 0.9999, "the top face's normal is straight up at every corner: {v:?}");
+                top += 1;
+            } else if (r - 60.0).abs() < 0.01 && tri.iter().all(|w| ((w[0] * w[0] + w[1] * w[1]).sqrt() - 60.0).abs() < 0.01) && tri.iter().any(|w| w[2] != tri[0][2]) {
+                // The rim's wall: the normal points along the radius, the
+                // same from whichever facet the corner is read.
+                let along = (v[3] * v[0] + v[4] * v[1]) / r;
+                assert!(along > 0.999 && v[5].abs() < 1e-3, "the wall's normal is the radius: {v:?}");
+                wall += 1;
+            }
+        }
+    }
+    assert!(top > 0 && wall > 0, "both were looked at: {top} {wall}");
 }

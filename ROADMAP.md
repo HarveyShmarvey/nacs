@@ -1016,6 +1016,23 @@ One page. What is built, what is next, and the debts we know about.
     tool, so the bench's own spread is about 6 ms and the slice costs
     nothing it can show; 98 to 112 ms turning.
 
+    Slice A4 (2026-12-11): the imported model, shaded. The import writes
+    `model.stl` beside `report.json`: the whole solid as triangles within
+    0.1 mm, in the frame the proposals are in (`sidecar/CONTRACT.md`; a
+    picture, pinned by no golden, ignored by git). A new layer, Model, on
+    by default, draws it lit in the stock's pass, a grey between the
+    outlines' and the stock's; facets that meet at under 35 degrees share
+    a normal, so a bore reads round (`view::model_surface`). It covers
+    the lines behind it as the stock does. With the stock simulated too
+    the stock is drawn over it, so the model shows only where the stock
+    is cut past it; colouring that difference is phase B. A project with
+    no `model.stl` draws as before. Shots: `disc-model-off`, `-on`,
+    `disc-model-and-stock`. Measured: the import of the ribbed disc takes
+    4.9 s as before and writes 1,034 triangles in 159 KB; the window
+    reads the stepped disc's 502 in 1 ms, on a worker, once per change of
+    the file; headless frame 42 ms still with or without it (49 once,
+    inside the spread), 63 ms turning against 56 without.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

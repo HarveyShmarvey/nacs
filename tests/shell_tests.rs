@@ -3339,3 +3339,61 @@ fn the_tool_is_a_solid_while_the_stock_is_simulated() {
     assert!(area > 300, "the tool fills an area, not a few lines: {area} pixels");
     assert!(levels.len() >= 3, "lit: {} brightnesses of the tool's colour", levels.len());
 }
+
+/// ROADMAP item 10, phase A slice 4: the imported model is drawn shaded
+/// from `model.stl`, the triangles the import writes beside `report.json`.
+/// Alone it is the part as modelled; with the stock simulated the stock is
+/// drawn over it, and the model shows only where the stock is cut to it.
+/// The project is the stepped disc's import as proposed, with one Clear.
+/// With a picture of each, and of the layer off.
+#[test]
+fn the_imported_model_is_drawn_shaded() {
+    redirect_config_home();
+    let root = std::env::temp_dir().join(format!("nacs-shell-model-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let project = root.join("disc.cam");
+    std::fs::create_dir_all(&project).unwrap();
+    let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    let main = format!(
+        "units mm\nfeed 800\nplunge 300\nrapid_z 35\nclearance_z 55\nspindle 3000\ntool T5 Endmill(dia=10.0)\n{}{}run Clear(tool=T5, profile=F3_Pocket, stepover=4.0)\n",
+        read("tests/fixtures/disc_step.stock.golden.part"),
+        read("tests/fixtures/disc_step.proposed.golden.part"),
+    );
+    std::fs::write(project.join("main.part"), main).unwrap();
+    std::fs::copy("tests/fixtures/disc_step.model.stl", project.join("model.stl")).unwrap();
+    let path = project.to_string_lossy().into_owned();
+    let shoot = |name: &str, model: bool, sim: bool| {
+        let mut ws = Workspace::default();
+        ws.layout.layers.model = model;
+        ws.layout.layers.simulated_stock = sim;
+        let part = nacs::parse::load_project(&path).expect("the project parses");
+        let cr = nacs::check_result::check_result(&part);
+        let p2 = path.clone();
+        let mut h = Harness::builder().with_size(egui::Vec2::new(1200.0, 800.0)).with_max_steps(64).wgpu().build_eframe(move |cc| {
+            frontend::harness_gpu(cc);
+            frontend::harness_app(&part, cr, &p2, None, ws)
+        });
+        for _ in 0..1200 {
+            h.step();
+            if (!model || h.state().model_triangles().is_some()) && (!sim || h.state().sim_triangles().is_some()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        h.step();
+        let tris = h.state().model_triangles();
+        (shot(&mut h, name), tris)
+    };
+    let (off, none) = shoot("disc-model-off", false, false);
+    let (on, tris) = shoot("disc-model-on", true, false);
+    let (stock, _) = shoot("disc-stock-only", false, true);
+    let (both, _) = shoot("disc-model-and-stock", true, true);
+    assert_eq!(none, None, "the layer off reads no file");
+    assert!(tris.is_some_and(|n| n >= 12), "the model's triangles are in hand: {tris:?}");
+    assert!(pixels_changed(&off, &on) > 5000, "the model fills its outline");
+    assert!(pixels_changed(&on, &both) > 5000, "the stock is drawn over the model");
+    // The stock stands over the model wherever it is not cut past it, so
+    // the model adds little to the picture of the stock.
+    assert!(pixels_changed(&stock, &both) < pixels_changed(&off, &on) / 4, "the stock covers the model");
+    let _ = std::fs::remove_dir_all(&root);
+}

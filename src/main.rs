@@ -1505,6 +1505,9 @@ fn import_mode(step: &str, up: Option<&str>, solid: Option<&str>, allowance: Opt
         Ok(summary) => {
             eprintln!("{summary}");
             eprintln!("written: {}", dir.join("report.json").display());
+            if dir.join("model.stl").is_file() {
+                eprintln!("written: {}", dir.join("model.stl").display());
+            }
             // The blank beside the features: the model's own outline for a
             // prism, the smallest blank it fits otherwise, the file saying
             // which. Err is the sidecar failing, not a decline.

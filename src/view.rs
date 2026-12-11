@@ -1305,7 +1305,8 @@ pub const SIM_LIGHT: [f64; 3] = [-0.30, -0.36, 0.88];
 /// instead of black. Same two consumers, same reason.
 pub const SIM_AMBIENT: f64 = 0.30;
 
-/// The machined stock as a GPU-ready mesh: interleaved position+normal
+/// The machined stock (or the imported model, `model_surface`) as a
+/// GPU-ready mesh: interleaved position+normal
 /// vertices, flat indices, and the bounding sphere the depth range is cut
 /// from. `id` is the FIELD's identity (`vox::VoxField::id`), so an upload can
 /// be skipped exactly when the surface provably has not changed.
@@ -1398,6 +1399,82 @@ pub fn stock_surface_prefix(p: &Part, emitted_moves: &[OpEmission], k: usize, bl
         _ => VoxField::build_prefix_from_emissions(p, emitted_moves, k, cell)?,
     };
     stock_surface_of(field)
+}
+
+/// The angle between two facets, as a cosine, past which the edge they share
+/// is drawn sharp. A cylinder's facets turn about 17 degrees at the sidecar's
+/// tolerance; a wall meets a floor at 90.
+pub const MODEL_CREASE_COS: f64 = 0.82; // about 35 degrees
+
+/// The imported model as a mesh the stock's pass can draw: `model.stl`, the
+/// triangles the sidecar wrote beside `report.json`. A picture only. Facets
+/// that meet at less than the crease angle share a normal, so a bore reads
+/// round; `cell` is zero, since nothing here is sampled.
+pub fn model_surface(path: &std::path::Path) -> Result<StockSurface, String> {
+    let tris = crate::mesh::read_stl(path)?;
+    if tris.is_empty() {
+        return Err(format!("{}: no triangles", path.display()));
+    }
+    // Each facet's normal, its length twice the facet's area, so a sliver
+    // weighs little where facets are averaged.
+    let face: Vec<[f64; 3]> = tris
+        .iter()
+        .map(|t| {
+            let (a, b, c) = (t.v[0], t.v[1], t.v[2]);
+            let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+            [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]
+        })
+        .collect();
+    let unit = |n: [f64; 3]| {
+        let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        if l > 1e-12 { [n[0] / l, n[1] / l, n[2] / l] } else { [0.0, 0.0, 1.0] }
+    };
+    // The facets at each corner, by position to a tenth of a micron: an
+    // STL repeats a shared corner in every facet that uses it.
+    let key = |p: [f64; 3]| [(p[0] * 1e4).round() as i64, (p[1] * 1e4).round() as i64, (p[2] * 1e4).round() as i64];
+    let mut at: std::collections::HashMap<[i64; 3], Vec<u32>> = std::collections::HashMap::new();
+    for (i, t) in tris.iter().enumerate() {
+        for p in t.v {
+            at.entry(key(p)).or_default().push(i as u32);
+        }
+    }
+    let mut lo = [f64::MAX; 3];
+    let mut hi = [f64::MIN; 3];
+    let mut verts: Vec<[f32; 6]> = Vec::with_capacity(tris.len() * 3);
+    for (i, t) in tris.iter().enumerate() {
+        let own = unit(face[i]);
+        for p in t.v {
+            let mut n = [0.0; 3];
+            for &j in &at[&key(p)] {
+                let other = unit(face[j as usize]);
+                if own[0] * other[0] + own[1] * other[1] + own[2] * other[2] >= MODEL_CREASE_COS {
+                    for a in 0..3 {
+                        n[a] += face[j as usize][a];
+                    }
+                }
+            }
+            let n = unit(n);
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+            verts.push([p[0] as f32, p[1] as f32, p[2] as f32, n[0] as f32, n[1] as f32, n[2] as f32]);
+        }
+    }
+    let center = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, (lo[2] + hi[2]) * 0.5];
+    let radius = 0.5 * ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
+    let id = {
+        use std::hash::Hasher;
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for v in &verts {
+            for x in v {
+                h.write_u32(x.to_bits());
+            }
+        }
+        h.finish()
+    };
+    let n = verts.len() as u32;
+    Ok(StockSurface { verts, tris: (0..n).collect(), center, radius, id, cell: 0.0 })
 }
 
 fn stock_surface_of(field: VoxField) -> Result<StockSurface, String> {
@@ -3995,6 +4072,7 @@ pub const ACTIONS: &[Action] = &[
     Action { id: Layer::Tool.action_id(), key: "", sentence: "show or hide the Tool layer" },
     Action { id: Layer::Annotations.action_id(), key: "", sentence: "show or hide the Annotations layer" },
     Action { id: Layer::Engagement.action_id(), key: "", sentence: "show or hide the Engagement layer — what the tool would meet on the selected floor, before a path exists" },
+    Action { id: Layer::Model.action_id(), key: "", sentence: "show or hide the Model layer: the imported model, shaded" },
 ];
 
 /// The action an id names, if the inventory knows it.
@@ -4480,6 +4558,7 @@ fn layer_help(l: Layer) -> &'static str {
         Layer::Tool => "the declared body at a problem's tip, at the block cursor's move, or at the selected op's deepest point",
         Layer::Annotations => "a cross or a line wherever a problem names a place",
         Layer::Engagement => "the immersion field over the selected floor — how much of the tool's circle is in material at each place its centre may be, before this op cuts: faint within the stepover, brighter above it, brightest past 90°",
+        Layer::Model => "the imported model, shaded (model.stl, written by the import beside report.json)",
     }
 }
 
@@ -5742,6 +5821,7 @@ pub const MENU: &[(&str, &[(&str, &str)])] = &[
         (Layer::Tool.action_id(), "Tool"),
         (Layer::Annotations.action_id(), "Annotations"),
         (Layer::Engagement.action_id(), "Engagement"),
+        (Layer::Model.action_id(), "Model"),
         ("program.numbers", "Program line numbers"),
         ("program.minimap", "Program minimap"),
     ]),
