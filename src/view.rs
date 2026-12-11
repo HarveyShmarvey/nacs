@@ -1324,6 +1324,53 @@ pub struct StockSurface {
     /// kept so the next cursor position builds only what differs
     /// (`stock_surface_step`). `None` on the imported model.
     pub carry: Option<StockCarry>,
+    /// The imported model as a solid to measure against; on the model's
+    /// own surface, and `None` on the stock's.
+    pub solid: Option<std::sync::Arc<crate::mesh::Solid>>,
+    /// How this stock stands against the model, where it was measured
+    /// (`stock_against_model`).
+    pub against: Option<Against>,
+}
+
+/// The simulated stock measured against the imported model (ROADMAP item
+/// 10, slice B2): where it stands proud of the part and where it is cut
+/// into it. The window colours the stock by it and `nacs --against-model`
+/// prints it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Against {
+    /// The model measured against (`mesh::Solid::id`).
+    pub model_id: u64,
+    /// A vertex nearer the model than this is on it, mm: one cell of the
+    /// field, which is how true the surface is to the cut, and the facets'
+    /// own distance from the solid.
+    pub threshold: f64,
+    /// `StockSurface::tris` is in three runs: on the model, proud of it,
+    /// cut into it. Where the second and the third begin.
+    pub proud_from: u32,
+    pub into_from: u32,
+    /// Surface standing further than the threshold outside the model, and
+    /// the furthest it stands.
+    pub proud_mm2: f64,
+    pub proud_max: f64,
+    /// Surface further than the threshold inside the model, and the deepest.
+    pub into_mm2: f64,
+    pub into_max: f64,
+}
+
+/// How far the sidecar's facets may stand from the solid they were cut
+/// from, mm (`MODEL_DEFLECTION_MM` in `sidecar/import_step.py`).
+pub const MODEL_FACET_TOL: f64 = 0.1;
+
+impl Against {
+    /// The numbers as the CLI prints them and the window's layer note says them.
+    pub fn words(&self) -> Vec<String> {
+        let say = |mm2: f64, max: f64| if mm2 == 0.0 { "none".to_string() } else { format!("{mm2:.1} mm² of the surface, at most {max:.3} mm") };
+        vec![
+            format!("threshold {:.3} mm: one {:.3} mm cell of the simulated stock and the model's {:.3} mm facets", self.threshold, self.threshold - MODEL_FACET_TOL, MODEL_FACET_TOL),
+            format!("proud of the model: {}", say(self.proud_mm2, self.proud_max)),
+            format!("cut into the model: {}", say(self.into_mm2, self.into_max)),
+        ]
+    }
 }
 
 /// What one stock surface hands the next: its field, and its surface a
@@ -1331,6 +1378,10 @@ pub struct StockSurface {
 pub struct StockCarry {
     field: VoxField,
     pieces: crate::vox::IsoPieces,
+    /// Each piece's vertices' distances from the model `measured` names,
+    /// kept so a cursor step measures only the pieces it rebuilt.
+    distances: std::collections::BTreeMap<[usize; 3], std::sync::Arc<Vec<f32>>>,
+    measured: u64,
 }
 
 impl std::fmt::Debug for StockCarry {
@@ -1502,7 +1553,8 @@ pub fn model_surface(path: &std::path::Path) -> Result<StockSurface, String> {
         h.finish()
     };
     let n = verts.len() as u32;
-    Ok(StockSurface { verts, tris: (0..n).collect(), center, radius, id, cell: 0.0, carry: None })
+    let solid = Some(std::sync::Arc::new(crate::mesh::Solid::new(tris)));
+    Ok(StockSurface { verts, tris: (0..n).collect(), center, radius, id, cell: 0.0, carry: None, solid, against: None })
 }
 
 fn stock_surface_of(field: VoxField, prev: Option<(&crate::vox::IsoPieces, &crate::vox::Dirty)>) -> Result<StockSurface, String> {
@@ -1540,7 +1592,92 @@ fn stock_surface_of(field: VoxField, prev: Option<(&crate::vox::IsoPieces, &crat
     // The sphere round the surface's box: a bound, which is all the depth
     // range asks of it.
     let radius = 0.5 * ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt();
-    Ok(StockSurface { verts, tris, center, radius, id: field.id(), cell: field.cell(), carry: Some(StockCarry { field, pieces }) })
+    let (id, cell) = (field.id(), field.cell());
+    let carry = Some(StockCarry { field, pieces, distances: Default::default(), measured: 0 });
+    Ok(StockSurface { verts, tris, center, radius, id, cell, carry, solid: None, against: None })
+}
+
+/// The stock measured against the imported model: each vertex's distance
+/// from the model's surface, each triangle put with the ones on the model,
+/// proud of it or cut into it by its furthest vertex (cut into wins), and
+/// the areas added up. `prev` is the surface this one was stepped from; a
+/// piece the step kept keeps its distances. A project with no model is
+/// never brought here and draws as before.
+pub fn stock_against_model(mut s: StockSurface, prev: Option<&StockSurface>, model: &crate::mesh::Solid) -> StockSurface {
+    let Some(carry) = s.carry.as_mut() else { return s };
+    let old = prev.and_then(|p| p.carry.as_ref()).filter(|c| c.measured == model.id);
+    let mut d: Vec<f32> = Vec::with_capacity(s.verts.len());
+    let mut distances = std::collections::BTreeMap::new();
+    for (key, piece) in &carry.pieces.pieces {
+        let kept = old
+            .and_then(|c| Some((c.pieces.pieces.get(key)?, c.distances.get(key)?)))
+            .filter(|(p, _)| std::sync::Arc::ptr_eq(p, piece))
+            .map(|(_, d)| d.clone());
+        let of_piece = kept.unwrap_or_else(|| std::sync::Arc::new(piece.verts.iter().map(|v| model.signed_distance(*v) as f32).collect()));
+        d.extend(of_piece.iter());
+        distances.insert(*key, of_piece);
+    }
+    carry.distances = distances;
+    carry.measured = model.id;
+
+    let threshold = s.cell + MODEL_FACET_TOL;
+    let (mut on, mut proud, mut into): (Vec<u32>, Vec<u32>, Vec<u32>) = Default::default();
+    let (mut proud_mm2, mut into_mm2) = (0.0, 0.0);
+    for t in s.tris.chunks_exact(3) {
+        let at = |i: u32| [0, 1, 2].map(|a| f64::from(s.verts[i as usize][a]));
+        let (a, b, c) = (at(t[0]), at(t[1]), at(t[2]));
+        let (u, v) = ([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+        let area = 0.5 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+        let of = t.iter().map(|&i| f64::from(d[i as usize]));
+        if of.clone().fold(f64::MAX, f64::min) < -threshold {
+            into.extend(t);
+            into_mm2 += area;
+        } else if of.fold(f64::MIN, f64::max) > threshold {
+            proud.extend(t);
+            proud_mm2 += area;
+        } else {
+            on.extend(t);
+        }
+    }
+    let furthest = d.iter().fold(0f32, |m, &x| m.max(x));
+    let deepest = d.iter().fold(0f32, |m, &x| m.max(-x));
+    let (proud_from, into_from) = (on.len() as u32, (on.len() + proud.len()) as u32);
+    s.tris = on;
+    s.tris.extend(proud);
+    s.tris.extend(into);
+    // The same field against another model, or against none, is another mesh to upload.
+    s.id = s.id.rotate_left(17) ^ model.id;
+    s.against = Some(Against {
+        model_id: model.id,
+        threshold,
+        proud_from,
+        into_from,
+        proud_mm2,
+        proud_max: if proud_mm2 > 0.0 { f64::from(furthest) } else { 0.0 },
+        into_mm2,
+        into_max: if into_mm2 > 0.0 { f64::from(deepest) } else { 0.0 },
+    });
+    s
+}
+
+/// What `nacs --against-model` prints: the finished program's simulated
+/// stock against `model.stl` in the project's folder.
+pub fn against_model_report(p: &Part, dir: &std::path::Path) -> Result<String, String> {
+    let path = dir.join("model.stl");
+    if !path.is_file() {
+        return Err(format!("no model.stl in {}: the import writes it beside report.json (nacs --import)", dir.display()));
+    }
+    let model = model_surface(&path)?;
+    let solid = model.solid.as_ref().expect("model_surface makes the solid");
+    let s = stock_against_model(stock_surface(p, None)?, None, solid);
+    let a = s.against.as_ref().expect("measured just above");
+    let mut out = format!("cut against model: the stock after {} of {} operations, against {} facets\n", p.operations.len(), p.operations.len(), model.tris.len() / 3);
+    for line in a.words() {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    Ok(out)
 }
 
 // ---- the two stocks, and time -----------------------------------------------
@@ -4603,7 +4740,7 @@ fn layer_help(l: Layer) -> &'static str {
         Layer::Tool => "the declared body at a problem's tip, at the block cursor's move, or at the selected op's deepest point",
         Layer::Annotations => "a cross or a line wherever a problem names a place",
         Layer::Engagement => "the immersion field over the selected floor — how much of the tool's circle is in material at each place its centre may be, before this op cuts: faint within the stepover, brighter above it, brightest past 90°",
-        Layer::Model => "the imported model, shaded (model.stl, written by the import beside report.json)",
+        Layer::Model => "the imported model, shaded (model.stl, written by the import beside report.json); with the Stock simulation on, the stock is coloured where it stands proud of the model or is cut into it",
     }
 }
 
@@ -6417,6 +6554,7 @@ pub fn help_lines() -> Vec<String> {
         let voice = match l {
             Layer::DeclaredStock => "   (nacs --outline)",
             Layer::RestMaterial => "   (nacs --rest-report)",
+            Layer::Model => "   (nacs --against-model)",
             Layer::Engagement => "   (nacs --engagement <op>)",
             _ => "",
         };

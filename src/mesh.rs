@@ -225,6 +225,169 @@ fn vertex_drop(v: [f64; 3], px: f64, py: f64, r: f64) -> Option<f64> {
     Some(v[2] + (r * r - d2).sqrt())
 }
 
+// ---- a closed mesh as a solid -------------------------------------------------
+// How far a point stands from the imported model, and on which side: what
+// the simulated stock is coloured by (ROADMAP item 10, slice B2). The
+// triangles are binned in a grid so a point near the surface asks a few of
+// them; the side is a ray straight up, counting crossings, which needs the
+// mesh closed and nothing of its winding.
+
+/// A closed triangle mesh that can be measured against.
+pub struct Solid {
+    tris: Vec<Tri>,
+    lo: [f64; 3],
+    cell: f64,
+    n: [usize; 3],
+    /// The triangles whose box touches each grid cell.
+    bins: Vec<Vec<u32>>,
+    /// The triangles whose box touches each XY column, for the ray up.
+    columns: Vec<Vec<u32>>,
+    /// A hash of the vertices: two solids with one id are one model.
+    pub id: u64,
+}
+
+/// Cells along the model's longest side. A cell holds a handful of facets
+/// at the sidecar's tolerance; finer buys nothing a picture shows.
+const SOLID_CELLS: f64 = 32.0;
+
+impl std::fmt::Debug for Solid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Solid({} triangles)", self.tris.len())
+    }
+}
+
+impl Solid {
+    pub fn new(tris: Vec<Tri>) -> Solid {
+        let mut lo = [f64::MAX; 3];
+        let mut hi = [f64::MIN; 3];
+        for p in tris.iter().flat_map(|t| t.v) {
+            for a in 0..3 {
+                lo[a] = lo[a].min(p[a]);
+                hi[a] = hi[a].max(p[a]);
+            }
+        }
+        if tris.is_empty() {
+            (lo, hi) = ([0.0; 3], [0.0; 3]);
+        }
+        let cell = ((0..3).map(|a| hi[a] - lo[a]).fold(0.0, f64::max) / SOLID_CELLS).max(1e-6);
+        let n = [0, 1, 2].map(|a| ((hi[a] - lo[a]) / cell) as usize + 1);
+        let mut bins = vec![Vec::new(); n[0] * n[1] * n[2]];
+        let mut columns = vec![Vec::new(); n[0] * n[1]];
+        let at = |v: f64, a: usize| (((v - lo[a]) / cell) as usize).min(n[a] - 1);
+        for (i, t) in tris.iter().enumerate() {
+            let span = |a: usize| {
+                let (l, h) = t.v.iter().fold((f64::MAX, f64::MIN), |(l, h), p| (l.min(p[a]), h.max(p[a])));
+                at(l, a)..=at(h, a)
+            };
+            for ix in span(0) {
+                for iy in span(1) {
+                    columns[ix + n[0] * iy].push(i as u32);
+                    for iz in span(2) {
+                        bins[ix + n[0] * (iy + n[1] * iz)].push(i as u32);
+                    }
+                }
+            }
+        }
+        let id = {
+            use std::hash::Hasher;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            for x in tris.iter().flat_map(|t| t.v).flatten() {
+                h.write_u64(x.to_bits());
+            }
+            h.finish()
+        };
+        Solid { tris, lo, cell, n, bins, columns, id }
+    }
+
+    /// The distance from `p` to the surface: positive outside the solid,
+    /// negative inside it.
+    pub fn signed_distance(&self, p: [f64; 3]) -> f64 {
+        if self.tris.is_empty() {
+            return f64::INFINITY;
+        }
+        let c = [0, 1, 2].map(|a| (((p[a] - self.lo[a]) / self.cell).max(0.0) as usize).min(self.n[a] - 1) as i64);
+        let mut best = f64::INFINITY;
+        // The cells a ring at a time, out from the one nearest `p`. Every
+        // cell past ring `r` is at least `r` cells away, so the search
+        // stops when what it holds is nearer than that.
+        for r in 0..=*self.n.iter().max().unwrap() as i64 {
+            if best <= (r - 1).max(0) as f64 * self.cell {
+                break;
+            }
+            for dz in -r..=r {
+                for dy in -r..=r {
+                    let whole_row = dz.abs() == r || dy.abs() == r;
+                    let mut dx = -r;
+                    while dx <= r {
+                        let (x, y, z) = (c[0] + dx, c[1] + dy, c[2] + dz);
+                        if x >= 0 && y >= 0 && z >= 0 && (x as usize) < self.n[0] && (y as usize) < self.n[1] && (z as usize) < self.n[2] {
+                            for &i in &self.bins[x as usize + self.n[0] * (y as usize + self.n[1] * z as usize)] {
+                                best = best.min(dist_point_tri(p, &self.tris[i as usize]));
+                            }
+                        }
+                        // Inside the ring's face only its two ends are on the ring.
+                        dx += if whole_row || r == 0 { 1 } else { 2 * r };
+                    }
+                }
+            }
+        }
+        if self.holds(p) { -best } else { best }
+    }
+
+    /// Whether `p` is inside: a ray straight up crosses the surface an odd
+    /// number of times. The ray is moved a hair off `p` so it does not run
+    /// down an edge two facets share; a point within that hair of a wall
+    /// can read either side, and is on the surface for any use here.
+    fn holds(&self, p: [f64; 3]) -> bool {
+        let (x, y) = (p[0] + 1.37e-5, p[1] + 2.11e-5);
+        let (fx, fy) = ((x - self.lo[0]) / self.cell, (y - self.lo[1]) / self.cell);
+        if fx < 0.0 || fy < 0.0 || fx as usize >= self.n[0] || fy as usize >= self.n[1] {
+            return false;
+        }
+        let mut crossings = 0;
+        for &i in &self.columns[fx as usize + self.n[0] * fy as usize] {
+            let [a, b, c] = self.tris[i as usize].v;
+            let side = |u: [f64; 3], v: [f64; 3]| (v[0] - u[0]) * (y - u[1]) - (v[1] - u[1]) * (x - u[0]);
+            let (w0, w1, w2) = (side(b, c), side(c, a), side(a, b));
+            let area = w0 + w1 + w2;
+            let within = (w0 > 0.0 && w1 > 0.0 && w2 > 0.0) || (w0 < 0.0 && w1 < 0.0 && w2 < 0.0);
+            if within && (w0 * a[2] + w1 * b[2] + w2 * c[2]) / area > p[2] {
+                crossings += 1;
+            }
+        }
+        crossings % 2 == 1
+    }
+}
+
+/// The distance from a point to a triangle: to its face where the point
+/// stands over it, to the nearest edge or corner otherwise.
+fn dist_point_tri(p: [f64; 3], t: &Tri) -> f64 {
+    let sub = |u: [f64; 3], v: [f64; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    let dot = |u: [f64; 3], v: [f64; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let [a, b, c] = t.v;
+    let (ab, ac, ap) = (sub(b, a), sub(c, a), sub(p, a));
+    let n = [ab[1] * ac[2] - ab[2] * ac[1], ab[2] * ac[0] - ab[0] * ac[2], ab[0] * ac[1] - ab[1] * ac[0]];
+    let nn = dot(n, n);
+    if nn > EPS_AREA {
+        // Over the face: the foot of the perpendicular is inside all three edges.
+        let inside = |u: [f64; 3], v: [f64; 3]| {
+            let (e, w) = (sub(v, u), sub(p, u));
+            dot([e[1] * w[2] - e[2] * w[1], e[2] * w[0] - e[0] * w[2], e[0] * w[1] - e[1] * w[0]], n) >= 0.0
+        };
+        if inside(a, b) && inside(b, c) && inside(c, a) {
+            return dot(ap, n).abs() / nn.sqrt();
+        }
+    }
+    let to_edge = |u: [f64; 3], v: [f64; 3]| {
+        let (e, w) = (sub(v, u), sub(p, u));
+        let ee = dot(e, e);
+        let s = if ee > 0.0 { (dot(w, e) / ee).clamp(0.0, 1.0) } else { 0.0 };
+        let d = sub(w, [e[0] * s, e[1] * s, e[2] * s]);
+        dot(d, d).sqrt()
+    };
+    to_edge(a, b).min(to_edge(b, c)).min(to_edge(c, a))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +517,25 @@ mod tests {
         let tris = read_stl_binary(&bytes).unwrap();
         assert_eq!(tris.len(), 1);
         assert_eq!(tris[0].v[1], [10.0, 0.0, 0.0]);
+    }
+
+    /// A box 10 x 20 x 30 as twelve triangles, wound any way.
+    fn box_solid() -> Solid {
+        let c = |i: usize| [if i & 1 != 0 { 10.0 } else { 0.0 }, if i & 2 != 0 { 20.0 } else { 0.0 }, if i & 4 != 0 { 30.0 } else { 0.0 }];
+        let quads = [[0, 1, 3, 2], [4, 5, 7, 6], [0, 1, 5, 4], [2, 3, 7, 6], [0, 2, 6, 4], [1, 3, 7, 5]];
+        let tris = quads.iter().flat_map(|q| [Tri { v: [c(q[0]), c(q[1]), c(q[2])] }, Tri { v: [c(q[0]), c(q[2]), c(q[3])] }]).collect();
+        Solid::new(tris)
+    }
+
+    #[test]
+    fn a_solid_measures_a_point_from_its_surface_and_knows_the_side() {
+        let s = box_solid();
+        let near = |got: f64, want: f64| assert!((got - want).abs() < 1e-9, "{got} is not {want}");
+        near(s.signed_distance([5.0, 10.0, 33.0]), 3.0); // over the top face
+        near(s.signed_distance([5.0, 10.0, 29.0]), -1.0); // a millimetre under it
+        near(s.signed_distance([5.0, 10.0, 15.0]), -5.0); // the middle: the nearest wall
+        near(s.signed_distance([13.0, 24.0, 15.0]), 5.0); // off an edge, 3-4-5
+        near(s.signed_distance([-60.0, 10.0, 15.0]), 60.0); // far outside the grid
+        near(s.signed_distance([5.0, 10.0, -2.0]), 2.0); // under the bottom
     }
 }

@@ -3348,54 +3348,125 @@ fn the_tool_is_a_solid_while_the_stock_is_simulated() {
 /// With a picture of each, and of the layer off.
 #[test]
 fn the_imported_model_is_drawn_shaded() {
+    let (root, path) = disc_project("model", false);
+    let (off, none, _) = shoot_disc(&path, "disc-model-off", false, false);
+    let (on, tris, _) = shoot_disc(&path, "disc-model-on", true, false);
+    let (both, _, _) = shoot_disc(&path, "disc-model-and-stock", true, true);
+    assert_eq!(none, None, "the layer off reads no file");
+    assert!(tris.is_some_and(|n| n >= 12), "the model's triangles are in hand: {tris:?}");
+    assert!(pixels_changed(&off, &on) > 5000, "the model fills its outline");
+    assert!(pixels_changed(&on, &both) > 5000, "the stock is drawn in the model's place");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The stepped disc's import as proposed, with its `model.stl` and one
+/// Clear of its pocket, in a folder of its own: the folder to remove, and
+/// the project's path. With `wrong`, a second pocket 4 mm deep is cut in
+/// the top face, where the model has none.
+fn disc_project(tag: &str, wrong: bool) -> (std::path::PathBuf, String) {
     redirect_config_home();
-    let root = std::env::temp_dir().join(format!("nacs-shell-model-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("nacs-shell-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let project = root.join("disc.cam");
     std::fs::create_dir_all(&project).unwrap();
     let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    let extra = if wrong {
+        "feature Wrong ProfilePocket(z=30.0, extent=4.0\n    -45 10\n    -25 10\n    -25 30\n    -45 30\n)\nrun Clear(tool=T5, profile=Wrong, stepover=4.0)\n"
+    } else {
+        ""
+    };
     let main = format!(
-        "units mm\nfeed 800\nplunge 300\nrapid_z 35\nclearance_z 55\nspindle 3000\ntool T5 Endmill(dia=10.0)\n{}{}run Clear(tool=T5, profile=F3_Pocket, stepover=4.0)\n",
+        "units mm\nfeed 800\nplunge 300\nrapid_z 35\nclearance_z 55\nspindle 3000\ntool T5 Endmill(dia=10.0)\n{}{}run Clear(tool=T5, profile=F3_Pocket, stepover=4.0)\n{extra}",
         read("tests/fixtures/disc_step.stock.golden.part"),
         read("tests/fixtures/disc_step.proposed.golden.part"),
     );
     std::fs::write(project.join("main.part"), main).unwrap();
     std::fs::copy("tests/fixtures/disc_step.model.stl", project.join("model.stl")).unwrap();
-    let path = project.to_string_lossy().into_owned();
-    let shoot = |name: &str, model: bool, sim: bool| {
-        let mut ws = Workspace::default();
-        ws.layout.layers.model = model;
-        ws.layout.layers.simulated_stock = sim;
-        let part = nacs::parse::load_project(&path).expect("the project parses");
-        let cr = nacs::check_result::check_result(&part);
-        let p2 = path.clone();
-        let mut h = Harness::builder().with_size(egui::Vec2::new(1200.0, 800.0)).with_max_steps(64).wgpu().build_eframe(move |cc| {
-            frontend::harness_gpu(cc);
-            frontend::harness_app(&part, cr, &p2, None, ws)
-        });
-        for _ in 0..1200 {
-            h.step();
-            if (!model || h.state().model_triangles().is_some()) && (!sim || h.state().sim_triangles().is_some()) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
+    (root, project.to_string_lossy().into_owned())
+}
+
+/// The disc's window with the two layers as given, shot once what they
+/// ask for is in hand: the picture, the model's triangles, and how the
+/// stock stands against the model.
+fn shoot_disc(path: &str, name: &str, model: bool, sim: bool) -> (image::RgbaImage, Option<usize>, Option<nacs::view::Against>) {
+    let mut ws = Workspace::default();
+    ws.layout.layers.model = model;
+    ws.layout.layers.simulated_stock = sim;
+    let part = nacs::parse::load_project(path).expect("the project parses");
+    let cr = nacs::check_result::check_result(&part);
+    let p2 = path.to_string();
+    let mut h = Harness::builder().with_size(egui::Vec2::new(1200.0, 800.0)).with_max_steps(64).wgpu().build_eframe(move |cc| {
+        frontend::harness_gpu(cc);
+        frontend::harness_app(&part, cr, &p2, None, ws)
+    });
+    for _ in 0..1200 {
         h.step();
-        let tris = h.state().model_triangles();
-        (shot(&mut h, name), tris)
-    };
-    let (off, none) = shoot("disc-model-off", false, false);
-    let (on, tris) = shoot("disc-model-on", true, false);
-    let (stock, _) = shoot("disc-stock-only", false, true);
-    let (both, _) = shoot("disc-model-and-stock", true, true);
-    assert_eq!(none, None, "the layer off reads no file");
-    assert!(tris.is_some_and(|n| n >= 12), "the model's triangles are in hand: {tris:?}");
-    assert!(pixels_changed(&off, &on) > 5000, "the model fills its outline");
-    assert!(pixels_changed(&on, &both) > 5000, "the stock is drawn over the model");
-    // The stock stands over the model wherever it is not cut past it, so
-    // the model adds little to the picture of the stock.
-    assert!(pixels_changed(&stock, &both) < pixels_changed(&off, &on) / 4, "the stock covers the model");
+        let ready = (!model || h.state().model_triangles().is_some()) && (!sim || h.state().sim_triangles().is_some());
+        if ready && (!(model && sim) || h.state().sim_against().is_some()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    h.step();
+    let (tris, against) = (h.state().model_triangles(), h.state().sim_against());
+    (shot(&mut h, name), tris, against)
+}
+
+/// The theme's colours for stock proud of the model and cut into it.
+fn disc_shades(path: &str) -> [[u8; 3]; 2] {
+    let part = nacs::parse::load_project(path).expect("the project parses");
+    let cr = nacs::check_result::check_result(&part);
+    frontend::harness_app(&part, cr, path, None, Workspace::default()).theme_shades()
+}
+
+/// How many pixels are `c` under the stock's light: the colour times one
+/// brightness, between the ambient floor and full.
+fn pixels_lit(img: &image::RgbaImage, c: [u8; 3]) -> usize {
+    let top = (0..3).max_by_key(|&k| c[k]).unwrap();
+    img.pixels()
+        .filter(|p| {
+            let k = f32::from(p[top]) / f32::from(c[top]);
+            (0.25..=1.05).contains(&k) && (0..3).all(|a| (f32::from(p[a]) - k * f32::from(c[a])).abs() < 10.0)
+        })
+        .count()
+}
+
+/// ROADMAP item 10, phase B slice 2: with the Model layer on, the
+/// simulated stock is coloured where it stands proud of the model and
+/// where it is cut into it, and the numbers behind the colours are the
+/// ones `nacs --against-model` prints. A pocket cut to the model's depth
+/// leaves the uncut rest of the blank proud and cuts into nothing; a
+/// second pocket the model does not have is cut into it by its 4 mm. With
+/// pictures.
+#[test]
+fn the_stock_is_coloured_against_the_model() {
+    let (root, path) = disc_project("against", false);
+    let (plain, _, unmeasured) = shoot_disc(&path, "disc-against-off", false, true);
+    let (to_size, _, against) = shoot_disc(&path, "disc-against-on", true, true);
+    let (deep_root, deep_path) = disc_project("against-wrong", true);
+    let (deep, _, gouged) = shoot_disc(&deep_path, "disc-against-gouge", true, true);
+
+    let [proud, into] = disc_shades(&path);
+    assert_eq!(unmeasured, None, "the Model layer off, the stock is not measured");
+    assert!(pixels_lit(&plain, proud) < 50 && pixels_lit(&plain, into) < 50, "and is one colour");
+
+    let a = against.expect("measured against the model");
+    assert!(a.proud_mm2 > 100.0 && a.into_mm2 == 0.0, "to size: proud where the blank is uncut, cut into nowhere: {a:?}");
+    assert!(pixels_lit(&to_size, proud) > 500, "the proud stock is drawn in its colour: {}", pixels_lit(&to_size, proud));
+    assert!(pixels_lit(&to_size, into) < 50, "nothing in the colour of a cut into the model: {}", pixels_lit(&to_size, into));
+
+    let g = gouged.expect("measured against the model");
+    assert!(g.into_mm2 > 100.0 && (g.into_max - 4.0).abs() < g.threshold, "a 4 mm pocket the model lacks reads 4 mm into it: {g:?}");
+    assert!(pixels_lit(&deep, into) > 500, "the cut into the model is drawn in its colour: {}", pixels_lit(&deep, into));
+
+    // The CLI prints what the window measured.
+    let part = nacs::parse::load_project(&deep_path).unwrap();
+    let report = nacs::view::against_model_report(&part, std::path::Path::new(&deep_path)).unwrap();
+    for line in g.words() {
+        assert!(report.contains(&line), "{report}");
+    }
     let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&deep_root);
 }
 
 /// ROADMAP item 10, phase A slice 6: Play walks the cursor on through the

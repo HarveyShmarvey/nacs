@@ -1070,6 +1070,21 @@ One page. What is built, what is next, and the debts we know about.
     `schedule`, which the MCP has served since item 1's slice 10, and
     counts eight tools.
 
+    Slice B2 (2026-12-11): the cut against the model. With the Model and
+    Stock simulation layers both on, the stock's surface is measured
+    against `model.stl` and drawn in three colours: the stock's own where
+    it is on the model, the theme's `forgotten` where it stands proud,
+    `violated` where it is cut into it. The model itself is then not
+    drawn, since it would cover every cut into it. "On" is within one cell
+    of the field plus the facets' 0.1 mm. `nacs --against-model` prints
+    the same areas and furthest distances, and the layer's note in the
+    window says them. A cursor step measures only the pieces of surface it
+    rebuilt. The stepped disc: 2.9 s from the CLI, 824 mm² proud (the
+    bore and the boss its one Clear leaves), none cut into; a pocket the
+    model lacks reads 4 mm into it. Shots `disc-against-off`,
+    `disc-against-on`, `disc-against-gouge`. Not done: the ribbed disc
+    itself, whose model is not in the tree.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

@@ -65,6 +65,7 @@ fn main() {
     // for this, which is the point: the program still declares its own tools.
     let mut args: Vec<String> = env::args().skip(1).collect();
     let mut rest_report = false;
+    let mut against_model = false;
     let mut time_report = false;
     let mut patterns_report = false;
     let mut show_reference = false;
@@ -105,6 +106,10 @@ fn main() {
         }
         if a == "--review" {
             review = true;
+            return false;
+        }
+        if a == "--against-model" {
+            against_model = true;
             return false;
         }
         if a == "--rest-report" {
@@ -441,13 +446,13 @@ fn main() {
     // modes (the window is an artifact too; it just isn't stdout —
     // --check's artifact is the check result, --mcp's is the session, and
     // --tool-line's is one declaration line).
-    if [check.is_some(), rest_report, time_report, patterns_report, assembly_report, tool_line, show_outline, show_job, show_schedule, show_view, serve_mcp, template_feature.is_some(), new_feature.is_some(), theme_check.is_some(), review, accept_list.is_some(), engagement_op.is_some(), arc_request.is_some()]
+    if [check.is_some(), rest_report, against_model, time_report, patterns_report, assembly_report, tool_line, show_outline, show_job, show_schedule, show_view, serve_mcp, template_feature.is_some(), new_feature.is_some(), theme_check.is_some(), review, accept_list.is_some(), engagement_op.is_some(), arc_request.is_some()]
         .iter()
         .filter(|f| **f)
         .count()
         > 1
     {
-        eprintln!("error: --check, --view, --outline, --job, --sheet, --schedule, --template, --new, --rest-report, --time-report, --patterns, --assembly-report, --tool-line, --theme-check, --review, --accept and --mcp are one artifact each — pick one");
+        eprintln!("error: --check, --view, --outline, --job, --sheet, --schedule, --template, --new, --rest-report, --against-model, --time-report, --patterns, --assembly-report, --tool-line, --theme-check, --review, --accept and --mcp are one artifact each — pick one");
         process::exit(2);
     }
     // `--theme` dresses the window and nothing else — passed anywhere
@@ -528,7 +533,7 @@ fn main() {
     // `-o` writes the program, which only the default mode emits: beside
     // any other mode it is a usage error, said before a file is read.
     if output.is_some()
-        && (check.is_some() || show_outline || show_schedule || show_view || rest_report || time_report || patterns_report
+        && (check.is_some() || show_outline || show_schedule || show_view || rest_report || against_model || time_report || patterns_report
             || review || serve_mcp || template_feature.is_some() || engagement_op.is_some() || arc_request.is_some())
     {
         eprintln!("error: -o writes the program, which only the default mode emits — drop the mode flag, or the -o");
@@ -681,6 +686,17 @@ fn main() {
     if rest_report {
         match vox::rest_report(&part, None) {
             Ok(r)  => print!("{}", r),
+            Err(e) => { eprintln!("error: {}", e); process::exit(1); }
+        }
+        return;
+    }
+    // The simulated stock against the imported model (ROADMAP item 10,
+    // slice B2): the numbers the window colours the stock by.
+    if against_model {
+        let given = std::path::Path::new(&path_arg);
+        let dir = if given.is_dir() { given } else { given.parent().unwrap_or(std::path::Path::new(".")) };
+        match nacs::view::against_model_report(&part, dir) {
+            Ok(r) => print!("{}", r),
             Err(e) => { eprintln!("error: {}", e); process::exit(1); }
         }
         return;
@@ -1373,6 +1389,7 @@ fn usage_text() -> String {
         "Measure",
         "    --time-report                            the cut-time model, per operation and whole",
         "    --rest-report                            what the voxel field says was left uncut",
+        "    --against-model                          the simulated stock against the imported model: proud of it, cut into it",
         "    --patterns                               every pattern through the real emitter, measured",
         "    --engagement <op>                        the immersion ceiling over an operation's floor",
         "Author",

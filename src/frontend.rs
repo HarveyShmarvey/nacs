@@ -190,6 +190,17 @@ impl ViewApp {
             _ => None,
         }
     }
+    /// How the stock surface in hand stands against the model, where it
+    /// was measured.
+    pub fn sim_against(&self) -> Option<view::Against> {
+        match &self.sim {
+            Some(Ok(s)) => s.against.clone(),
+            _ => None,
+        }
+    }
+    pub fn theme_shades(&self) -> [[u8; 3]; 2] {
+        [self.theme.forgotten, self.theme.violated]
+    }
     /// How many triangles of the imported model are in hand.
     pub fn model_triangles(&self) -> Option<usize> {
         match &self.model {
@@ -676,6 +687,12 @@ struct SimGpu {
     model_uniform: eframe::wgpu::Buffer,
     model_bind: eframe::wgpu::BindGroup,
     model: Option<SimMeshGpu>,
+    /// The stock's two other colours, where it is measured against the
+    /// model: proud of it, cut into it.
+    proud_uniform: eframe::wgpu::Buffer,
+    proud_bind: eframe::wgpu::BindGroup,
+    into_uniform: eframe::wgpu::Buffer,
+    into_bind: eframe::wgpu::BindGroup,
     /// The segments on the GPU, how many, and how many the buffer can hold.
     lines: Option<(eframe::wgpu::Buffer, u32, u64)>,
     blit: eframe::wgpu::RenderPipeline,
@@ -691,7 +708,7 @@ struct SimGpu {
     /// What the target last drew: camera, mesh, colour, the lines (as a
     /// hash), whether the covered ones are drawn, the tool and the model
     /// (as hashes). A frame that asks for the same again draws nothing.
-    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool, u64, u64)>,
+    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool, u64, u64, [[u8; 3]; 2])>,
 }
 
 struct SimMeshGpu {
@@ -857,6 +874,22 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         layout: &bgl,
         entries: &[wgpu::BindGroupEntry { binding: 0, resource: model_uniform.as_entire_binding() }],
     });
+    let colour = |label| {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: 96,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniform.as_entire_binding() }],
+        });
+        (uniform, bind)
+    };
+    let (proud_uniform, proud_bind) = colour("nacs sim proud");
+    let (into_uniform, into_bind) = colour("nacs sim cut into");
     let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("nacs sim lines"),
         source: wgpu::ShaderSource::Wgsl(SIM_LINE_SHADER.into()),
@@ -990,6 +1023,10 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         tool_bind,
         model_uniform,
         model_bind,
+        proud_uniform,
+        proud_bind,
+        into_uniform,
+        into_bind,
         model: None,
         tool: None,
         lines: None,
@@ -1035,6 +1072,10 @@ struct SimCallback {
     /// The surface's base colour — the theme's `sim.base` slot, carried in
     /// because the callback outlives the frame and cannot reach the app.
     base: [u8; 3],
+    /// The stock's colour where it stands proud of the model and where it
+    /// is cut into it: the theme's `forgotten` and `violated`, which say
+    /// the same two things of the rest report's cells.
+    shades: [[u8; 3]; 2],
 }
 
 impl eframe::egui_wgpu::CallbackTrait for SimCallback {
@@ -1100,7 +1141,7 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             h.finish() | 1
         });
         let model_hash = self.model.as_ref().map_or(0, |(m, c)| (m.id ^ u64::from(u32::from_be_bytes([0, c[0], c[1], c[2]]))) | 1);
-        let want = (self.clip, self.iso.as_ref().map_or(0, |i| i.id), self.base, lines_hash, self.behind, tool_hash, model_hash);
+        let want = (self.clip, self.iso.as_ref().map_or(0, |i| i.id), self.base, lines_hash, self.behind, tool_hash, model_hash, self.shades);
         if gpu.drawn == Some(want) {
             return Vec::new();
         }
@@ -1166,6 +1207,12 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             if gpu.srgb { 1.0 } else { 0.0 },
         ]);
         queue.write_buffer(&gpu.uniform, 0, bytemuck_cast(&u));
+        for (c, buf) in [(self.shades[0], &gpu.proud_uniform), (self.shades[1], &gpu.into_uniform)] {
+            for k in 0..3 {
+                u[20 + k] = f32::from(c[k]) / 255.0;
+            }
+            queue.write_buffer(buf, 0, bytemuck_cast(&u));
+        }
         if let Some((_, c)) = &gpu.tool {
             for k in 0..3 {
                 u[20 + k] = f32::from(c[k]) / 255.0;
@@ -1204,12 +1251,29 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             ..Default::default()
         });
         pass.set_pipeline(&gpu.pipeline);
-        for (mesh, bind) in [(gpu.mesh.as_ref(), &gpu.bind_group), (gpu.model.as_ref(), &gpu.model_bind), (gpu.tool.as_ref().map(|t| &t.0), &gpu.tool_bind)] {
-            let Some(mesh) = mesh else { continue };
+        // The stock in up to three runs of its triangles, a colour each:
+        // on the model, proud of it, cut into it (slice B2). Unmeasured,
+        // it is one run in the base colour.
+        let mut draws: Vec<(&SimMeshGpu, std::ops::Range<u32>, &wgpu::BindGroup)> = Vec::new();
+        if let Some(m) = gpu.mesh.as_ref() {
+            let n = m.n_indices;
+            let (proud, into) = self.iso.as_ref().and_then(|i| i.against.as_ref()).map_or((n, n), |a| (a.proud_from.min(n), a.into_from.min(n)));
+            draws.extend([(m, 0..proud, &gpu.bind_group), (m, proud..into, &gpu.proud_bind), (m, into..n, &gpu.into_bind)]);
+        }
+        if let Some(m) = gpu.model.as_ref() {
+            draws.push((m, 0..m.n_indices, &gpu.model_bind));
+        }
+        if let Some((m, _)) = gpu.tool.as_ref() {
+            draws.push((m, 0..m.n_indices, &gpu.tool_bind));
+        }
+        for (mesh, run, bind) in draws {
+            if run.is_empty() {
+                continue;
+            }
             pass.set_bind_group(0, bind, &[]);
             pass.set_vertex_buffer(0, mesh.verts.slice(..));
             pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
+            pass.draw_indexed(run, 0, 0..1);
         }
         if let Some((buf, n, _)) = gpu.lines.as_ref().filter(|l| l.1 > 0) {
             pass.set_bind_group(0, &gpu.line_bind, &[]);
@@ -3967,8 +4031,10 @@ impl ViewApp {
             out.push((Layer::Model, reason.clone(), true));
         }
         if layers.get(Layer::SimulatedStock) {
-            if let Some(Err(reason)) = &self.sim {
-                out.push((Layer::SimulatedStock, reason.clone(), true));
+            match &self.sim {
+                Some(Err(reason)) => out.push((Layer::SimulatedStock, reason.clone(), true)),
+                Some(Ok(s)) => out.extend(s.against.as_ref().map(|a| (Layer::SimulatedStock, a.words()[1..].join(" · "), false))),
+                None => {}
             }
         }
         if layers.get(Layer::RestMaterial) {
@@ -7577,7 +7643,18 @@ impl ViewApp {
         // The surface in hand stays drawn while the next is built, and is
         // what the next is built from (slice A5): only what the step's
         // moves reach is worked again.
-        let stale = self.sim.is_some() && (self.sim_cursor != self.op_cursor || self.sim_block != self.block_cursor);
+        // With the Model layer on and the model read, the stock is measured
+        // against it (slice B2); a surface measured against something else,
+        // or not at all, is stale too.
+        let solid = match &self.model {
+            Some(Ok(m)) if self.layout.layers.model => m.solid.clone(),
+            _ => None,
+        };
+        let measured = match &self.sim {
+            Some(Ok(s)) => s.against.as_ref().map(|a| a.model_id) != solid.as_ref().map(|m| m.id),
+            _ => false,
+        };
+        let stale = self.sim.is_some() && (self.sim_cursor != self.op_cursor || self.sim_block != self.block_cursor || measured);
         if (self.sim.is_none() || stale) && self.sim_rx.is_none() {
             let (tx, rx) = std::sync::mpsc::channel();
             let part = self.part.clone();
@@ -7591,7 +7668,12 @@ impl ViewApp {
                 _ => None,
             };
             std::thread::spawn(move || {
-                let _ = tx.send(view::stock_surface_step(prev.as_deref(), &part, &emitted_moves, k, block, None).map(std::sync::Arc::new));
+                let built = view::stock_surface_step(prev.as_deref(), &part, &emitted_moves, k, block, None);
+                let built = built.map(|s| match &solid {
+                    Some(model) => view::stock_against_model(s, prev.as_deref(), model),
+                    None => s,
+                });
+                let _ = tx.send(built.map(std::sync::Arc::new));
             });
             self.sim_rx = Some(rx);
         }
@@ -8327,11 +8409,13 @@ impl ViewApp {
                 SimCallback {
                     clip,
                     px,
+                    // The stock measured against the model stands in for
+                    // it: on the model it is the model's shape, and drawn
+                    // too the model would cover every cut into it.
+                    model: model_surface.filter(|_| sim_surface.as_ref().is_none_or(|s| s.against.is_none())).map(|m| (m, std::array::from_fn(|k| ((u16::from(self.theme.wire[k]) + u16::from(self.theme.sim_base[k])) / 2) as u8))),
                     iso: sim_surface,
-                    // Between the outlines' colour and the stock's: the
-                    // part, told from both.
-                    model: model_surface.map(|m| (m, std::array::from_fn(|k| ((u16::from(self.theme.wire[k]) + u16::from(self.theme.sim_base[k])) / 2) as u8))),
                     base: self.theme.sim_base,
+                    shades: [self.theme.forgotten, self.theme.violated],
                     lines: depth_lines.clone().unwrap_or_default(),
                     lift: view::Lens::depth_of(lift_mm, radius),
                     behind: self.options.behind == crate::theme::Behind::Dimmed,
