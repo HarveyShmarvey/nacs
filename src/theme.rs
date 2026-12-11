@@ -1838,12 +1838,26 @@ pub enum Guide {
     Hidden,
 }
 
+/// What becomes of a line (a path, an edge, the tool) where the simulated
+/// stock stands between it and the viewer. Read only while that layer is on.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub enum Behind {
+    /// Drawn faint, so what is inside the stock can still be found.
+    #[default]
+    Dimmed,
+    /// Not drawn: the stock is solid.
+    Hidden,
+    /// Drawn as if the stock were not there.
+    Shown,
+}
+
 /// What the options page holds. One line a field in the workspace file.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct Options {
     pub orbit: Orbit,
     pub pivot: Pivot,
     pub guide: Guide,
+    pub behind: Behind,
 }
 
 /// One option as the page, `nacs --options` and the workspace file spell
@@ -1885,6 +1899,15 @@ impl Options {
                     ("hidden", "Hidden", "no guide; every act is in the menu", self.guide == Guide::Hidden),
                 ],
             },
+            OptionRow {
+                key: "lines.behind",
+                title: "Lines behind the simulated stock",
+                choices: vec![
+                    ("dimmed", "Dim them", "a path, an edge or the tool is drawn faint where the stock covers it", self.behind == Behind::Dimmed),
+                    ("hidden", "Hide them", "it is not drawn where the stock covers it", self.behind == Behind::Hidden),
+                    ("shown", "Draw them", "it is drawn over the stock as if nothing covered it", self.behind == Behind::Shown),
+                ],
+            },
         ]
     }
 
@@ -1900,6 +1923,9 @@ impl Options {
             ("guide", "shown") => self.guide = Guide::Shown,
             ("guide", "folded") => self.guide = Guide::Folded,
             ("guide", "hidden") => self.guide = Guide::Hidden,
+            ("lines.behind", "dimmed") => self.behind = Behind::Dimmed,
+            ("lines.behind", "hidden") => self.behind = Behind::Hidden,
+            ("lines.behind", "shown") => self.behind = Behind::Shown,
             _ => return false,
         }
         true

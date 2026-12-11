@@ -545,6 +545,104 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+/// The lines the stock can cover: each segment a quad of its own width,
+/// facing the viewer, tested against the stock's depth after being moved a
+/// little toward the viewer. `fs_front` draws what is in front of the stock,
+/// `fs_behind` what is behind it, faint.
+const SIM_LINE_SHADER: &str = r#"
+struct Uniforms {
+    clip: mat4x4<f32>,
+    // xy = the viewport in pixels, z = the lift toward the viewer in depth
+    // units, w = the share of its alpha a covered line keeps
+    vp: vec4<f32>,
+    // x = 1 when the target does the sRGB encode
+    flags: vec4<f32>,
+};
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct VsOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) color: vec4<f32>,
+    // x = pixels along the polyline, y = dash on, z = dash off
+    @location(1) dash: vec3<f32>,
+};
+
+@vertex
+fn vs_main(
+    @builtin(vertex_index) vi: u32,
+    @location(0) a: vec3<f32>,
+    @location(1) b: vec3<f32>,
+    @location(2) color: vec4<f32>,
+    @location(3) wd: vec4<f32>,
+) -> VsOut {
+    let pa = u.clip * vec4<f32>(a, 1.0);
+    let pb = u.clip * vec4<f32>(b, 1.0);
+    let half = u.vp.xy * 0.5;
+    let d = (pb.xy - pa.xy) * half;
+    let len = length(d);
+    var dir = vec2<f32>(1.0, 0.0);
+    if (len > 1e-6) {
+        dir = d / len;
+    }
+    let n = vec2<f32>(-dir.y, dir.x);
+    // Two triangles: (t, side) for each of the six corners.
+    var ts = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, -1.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let c = ts[vi];
+    let p = mix(pa, pb, c.x);
+    // Half a width past each end, so two segments of a polyline meet.
+    let off = (n * c.y + dir * (c.x * 2.0 - 1.0)) * wd.x * 0.5;
+    var out: VsOut;
+    out.pos = vec4<f32>(p.xy + off / half, clamp(p.z - u.vp.z, 0.0, 1.0), 1.0);
+    out.color = color;
+    out.dash = vec3<f32>(wd.w + c.x * len, wd.y, wd.z);
+    return out;
+}
+
+fn linear_from_gamma(c: vec3<f32>) -> vec3<f32> {
+    let cutoff = c < vec3<f32>(0.04045);
+    let lower = c / vec3<f32>(12.92);
+    let higher = pow((c + vec3<f32>(0.055)) / vec3<f32>(1.055), vec3<f32>(2.4));
+    return select(higher, lower, cutoff);
+}
+
+// The colour arrives as egui holds it: sRGB, times its alpha.
+fn paint(in: VsOut, keep: f32) -> vec4<f32> {
+    if (in.dash.y > 0.0) {
+        let period = in.dash.y + in.dash.z;
+        if (in.dash.x - floor(in.dash.x / period) * period > in.dash.y) {
+            discard;
+        }
+    }
+    let a = in.color.a;
+    var rgb = in.color.rgb / max(a, 1e-4);
+    if (u.flags.x > 0.5) {
+        rgb = linear_from_gamma(rgb);
+    }
+    return vec4<f32>(rgb * a * keep, a * keep);
+}
+
+@fragment
+fn fs_front(in: VsOut) -> @location(0) vec4<f32> {
+    return paint(in, 1.0);
+}
+
+@fragment
+fn fs_behind(in: VsOut) -> @location(0) vec4<f32> {
+    return paint(in, u.vp.w);
+}
+"#;
+
+/// One segment for the line pipeline: its two ends in the world, its colour
+/// as egui holds it, then width in pixels, dash on, dash off (0 for a solid
+/// line) and how many pixels of the polyline came before it.
+type LineInst = [f32; 14];
+/// The segments one frame hands the stock's pass. Filled while the viewport
+/// is laid out, read when the frame is drawn.
+type DepthLines = std::sync::Arc<std::sync::Mutex<Vec<LineInst>>>;
+
 /// What the pipeline needs that outlives a frame. Lives in egui's
 /// `callback_resources`, created once at startup because the pipeline needs
 /// the target format and that is known only there.
@@ -552,6 +650,12 @@ struct SimGpu {
     pipeline: eframe::wgpu::RenderPipeline,
     uniform: eframe::wgpu::Buffer,
     bind_group: eframe::wgpu::BindGroup,
+    line_front: eframe::wgpu::RenderPipeline,
+    line_behind: eframe::wgpu::RenderPipeline,
+    line_uniform: eframe::wgpu::Buffer,
+    line_bind: eframe::wgpu::BindGroup,
+    /// The segments on the GPU, how many, and how many the buffer can hold.
+    lines: Option<(eframe::wgpu::Buffer, u32, u64)>,
     blit: eframe::wgpu::RenderPipeline,
     blit_bgl: eframe::wgpu::BindGroupLayout,
     sampler: eframe::wgpu::Sampler,
@@ -562,9 +666,10 @@ struct SimGpu {
     mesh: Option<SimMeshGpu>,
     /// The surface's own target, remade when the viewport changes size.
     target: Option<SimTarget>,
-    /// What the target last drew: camera, mesh, colour. A frame that asks
-    /// for the same again draws nothing.
-    drawn: Option<([f32; 16], u64, [u8; 3])>,
+    /// What the target last drew: camera, mesh, colour, the lines (as a
+    /// hash) and whether the covered ones are drawn. A frame that asks for
+    /// the same again draws nothing.
+    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool)>,
 }
 
 struct SimMeshGpu {
@@ -708,6 +813,67 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         multiview_mask: None,
         cache: None,
     });
+    let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("nacs sim lines"),
+        source: wgpu::ShaderSource::Wgsl(SIM_LINE_SHADER.into()),
+    });
+    let line_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("nacs sim line uniforms"),
+        size: 96, // mat4 + two vec4
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let line_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nacs sim line bind group"),
+        layout: &bgl,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: line_uniform.as_entire_binding() }],
+    });
+    let line_pipeline = |entry: &'static str, compare: wgpu::CompareFunction| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("nacs sim line pipeline"),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &line_shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: 56,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &[
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 12, shader_location: 1 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 24, shader_location: 2 },
+                        wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 40, shader_location: 3 },
+                    ],
+                })],
+            },
+            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            // Read the stock's depth, never write it: lines order among
+            // themselves as they were handed over, like the painter's.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: SIM_DEPTH,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(compare),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState { count: SIM_SAMPLES, ..Default::default() },
+            fragment: Some(wgpu::FragmentState {
+                module: &line_shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: rs.target_format,
+                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    let line_front = line_pipeline("fs_front", wgpu::CompareFunction::LessEqual);
+    let line_behind = line_pipeline("fs_behind", wgpu::CompareFunction::Greater);
     let blit_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("nacs sim blit"),
         source: wgpu::ShaderSource::Wgsl(SIM_BLIT_SHADER.into()),
@@ -772,6 +938,11 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         pipeline,
         uniform,
         bind_group,
+        line_front,
+        line_behind,
+        line_uniform,
+        line_bind,
+        lines: None,
         blit,
         blit_bgl,
         sampler,
@@ -799,6 +970,12 @@ struct SimCallback {
     clip: [f32; 16],
     /// The viewport in physical pixels: the size of the surface's target.
     px: [u32; 2],
+    /// The lines the stock can cover, and how far they are lifted toward
+    /// the viewer, in depth units.
+    lines: DepthLines,
+    lift: f32,
+    /// Whether a covered line is drawn faint (or not at all).
+    behind: bool,
     iso: std::sync::Arc<view::StockSurface>,
     /// The surface's base colour — the theme's `sim.base` slot, carried in
     /// because the callback outlives the frame and cannot reach the app.
@@ -856,11 +1033,40 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
         // Same camera, same mesh, same colour: the texture already holds
         // this picture (a hover or a blinking caret repaints the window
         // without moving the view).
-        let want = (self.clip, self.iso.id, self.base);
+        let lines = self.lines.lock().map(|l| l.clone()).unwrap_or_default();
+        let lines_hash = {
+            use std::hash::Hasher;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(bytemuck_cast(&lines));
+            h.finish()
+        };
+        let want = (self.clip, self.iso.id, self.base, lines_hash, self.behind);
         if gpu.drawn == Some(want) {
             return Vec::new();
         }
+        if gpu.drawn.is_none_or(|d| d.3 != lines_hash) {
+            let bytes = bytemuck_cast(&lines);
+            if gpu.lines.as_ref().is_none_or(|(_, _, cap)| *cap < bytes.len() as u64) {
+                let cap = (bytes.len() as u64).max(56).next_power_of_two();
+                let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("nacs sim lines"),
+                    size: cap,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                gpu.lines = Some((buf, 0, cap));
+            }
+            if let Some((buf, n, _)) = gpu.lines.as_mut() {
+                queue.write_buffer(buf, 0, bytes);
+                *n = lines.len() as u32;
+            }
+        }
         gpu.drawn = Some(want);
+        let mut lu = [0f32; 24];
+        lu[..16].copy_from_slice(&self.clip);
+        lu[16..20].copy_from_slice(&[self.px[0] as f32, self.px[1] as f32, self.lift, view::LINE_BEHIND_ALPHA]);
+        lu[20] = if gpu.srgb { 1.0 } else { 0.0 };
+        queue.write_buffer(&gpu.line_uniform, 0, bytemuck_cast(&lu));
 
         let l = view::SIM_LIGHT;
         let b = self.base;
@@ -903,6 +1109,16 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
         pass.set_vertex_buffer(0, mesh.verts.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
+        if let Some((buf, n, _)) = gpu.lines.as_ref().filter(|l| l.1 > 0) {
+            pass.set_bind_group(0, &gpu.line_bind, &[]);
+            pass.set_vertex_buffer(0, buf.slice(..));
+            if self.behind {
+                pass.set_pipeline(&gpu.line_behind);
+                pass.draw(0..6, 0..*n);
+            }
+            pass.set_pipeline(&gpu.line_front);
+            pass.draw(0..6, 0..*n);
+        }
         Vec::new()
     }
 
@@ -925,7 +1141,7 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
 /// padding at these sizes, and have no invalid bit patterns — the three
 /// conditions that make the reinterpretation sound.
 fn bytemuck_cast<T: Copy>(v: &[T]) -> &[u8] {
-    // SAFETY: `T` here is only ever `[f32; 6]`, `f32` or `u32` (see the call
+    // SAFETY: `T` here is only ever `[f32; 6]`, `[f32; 14]`, `f32` or `u32` (see the call
     // sites); each is `Copy`, densely packed, and valid for every bit
     // pattern, so a read-only view of its bytes cannot observe uninitialised
     // memory or an invalid value. The lifetime is tied to `v`.
@@ -7754,6 +7970,7 @@ impl ViewApp {
         painter.rect_filled(rect, 0.0, rgba(self.theme.ground, self.theme.fill_alpha.ground));
 
         let center = rect.center();
+        let ppp = ui.ctx().pixels_per_point();
         // One stance for the frame — every edge and toolpath point below goes
         // through it (`view::Camera::lens`).
         let lens = self.cam.lens();
@@ -7768,12 +7985,49 @@ impl ViewApp {
             Some(p) if p.stock_waiting => p.stock_bb,
             _ => view::stock_aabb(&self.part.stock),
         };
-        let corner = |k: usize| -> egui::Pos2 {
-            to_screen([
+        let corner = |k: usize| -> [f64; 3] {
+            [
                 bb[if k & 1 == 0 { 0 } else { 3 }],
                 bb[if k & 2 == 0 { 1 } else { 4 }],
                 bb[if k & 4 == 0 { 2 } else { 5 }],
-            ])
+            ]
+        };
+        // A line the simulated stock can cover (ROADMAP item 10, slice A2):
+        // while that stock is drawn and the option is not "shown", such a
+        // line goes to the stock's own pass, where its depth buffer hides
+        // or dims the covered part; otherwise it is painted here as ever.
+        // What marks a selection, a finding or a grip is never handed over.
+        let depth_lines: Option<DepthLines> = (layers.simulated_stock && matches!(self.sim, Some(Ok(_))) && self.options.behind != crate::theme::Behind::Shown).then(DepthLines::default);
+        let line3 = |pts: &[[f64; 3]], stroke: egui::Stroke, dash: Option<(f32, f32)>| {
+            if pts.len() < 2 {
+                return;
+            }
+            let Some(lines) = &depth_lines else {
+                let screen: Vec<egui::Pos2> = pts.iter().map(|p| to_screen(*p)).collect();
+                match dash {
+                    Some((on, off)) => {
+                        painter.extend(egui::Shape::dashed_line(&screen, stroke, on, off));
+                    }
+                    None => {
+                        painter.add(egui::Shape::line(screen, stroke));
+                    }
+                }
+                return;
+            };
+            let Ok(mut lines) = lines.lock() else { return };
+            let c = stroke.color;
+            let rgba = [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0, f32::from(c.a()) / 255.0];
+            let (on, off) = dash.unwrap_or((0.0, 0.0));
+            let mut along = 0.0f32;
+            for w in pts.windows(2) {
+                let (a, b) = (w[0], w[1]);
+                lines.push([
+                    a[0] as f32, a[1] as f32, a[2] as f32, b[0] as f32, b[1] as f32, b[2] as f32,
+                    rgba[0], rgba[1], rgba[2], rgba[3],
+                    stroke.width * ppp, on * ppp, off * ppp, along * ppp,
+                ]);
+                along += (to_screen(b) - to_screen(a)).length();
+            }
         };
         let stock_stroke = egui::Stroke::new(1.0, rgb(self.theme.stock));
         for (a, b) in [
@@ -7781,7 +8035,7 @@ impl ViewApp {
             (0, 2), (1, 3), (4, 6), (5, 7), // Y edges
             (0, 4), (1, 5), (2, 6), (3, 7), // Z edges
         ] {
-            painter.line_segment([corner(a), corner(b)], stock_stroke);
+            line3(&[corner(a), corner(b)], stock_stroke, None);
         }
 
         // The part: every declared feature's wireframe, the quiet layer
@@ -7801,7 +8055,9 @@ impl ViewApp {
         };
         for (wi, edge) in self.edges.iter().enumerate() {
             if layers.outlines && sel_feature != Some(wi) {
-                draw_edge(edge, edge_stroke);
+                for pl in &edge.polylines {
+                    line3(pl, edge_stroke, None);
+                }
             }
         }
         // The program's zero: three short arms at 0,0,0, a fixed size on screen.
@@ -7868,17 +8124,27 @@ impl ViewApp {
                 // every index: the one real hazard of concatenating into a
                 // shared buffer, which is why the indices are written
                 // relative to it and never to zero.
-                let radius = surface.depth_radius(self.cam.target);
+                // Four times the stock's own sphere: the rapids and the
+                // tool's holder stand well clear of the stock and are
+                // tested against the same depth.
+                let radius = 4.0 * surface.depth_radius(self.cam.target);
                 let clip = self.cam.lens().clip_matrix(
                     f64::from(rect.width()),
                     f64::from(rect.height()),
                     radius,
                 );
-                let ppp = ui.ctx().pixels_per_point();
                 let px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
                 painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
                     rect,
-                    SimCallback { clip, px, iso: surface.clone(), base: self.theme.sim_base },
+                    SimCallback {
+                        clip,
+                        px,
+                        iso: surface.clone(),
+                        base: self.theme.sim_base,
+                        lines: depth_lines.clone().unwrap_or_default(),
+                        lift: view::Lens::depth_of(view::LINE_LIFT_CELLS * surface.cell, radius),
+                        behind: self.options.behind == crate::theme::Behind::Dimmed,
+                    },
                 ));
             }
         }
@@ -7994,10 +8260,7 @@ impl ViewApp {
         if let (true, Ok(edges)) = (layers.declared_stock, &self.removal.1) {
             let stroke = egui::Stroke::new(1.0, rgba(self.theme.removal, 150));
             for w in edges {
-                let pts: Vec<egui::Pos2> = w.iter().map(|p| to_screen(*p)).collect();
-                if pts.len() >= 2 {
-                    painter.add(egui::Shape::line(pts, stroke));
-                }
+                line3(w, stroke, None);
             }
         }
         // The fixture's keep-outs, and the tool where it
@@ -8005,20 +8268,14 @@ impl ViewApp {
         {
             let fx = egui::Stroke::new(1.0, rgba(self.theme.fixture, 200));
             for w in self.fixture.iter().filter(|_| layers.fixtures) {
-                let pts: Vec<egui::Pos2> = w.iter().map(|p| to_screen(*p)).collect();
-                if pts.len() >= 2 {
-                    painter.add(egui::Shape::line(pts, fx));
-                }
+                line3(w, fx, None);
             }
             if let (true, Some((tip, t))) = (layers.tool, pose) {
                 if let Some(tool) = self.part.tools.get(&t) {
                     let sil = view::Silhouette::of(tool);
                     let ts = egui::Stroke::new(1.0, rgba(self.theme.tool, 220));
                     for w in view::tool_body(&sil, tip) {
-                        let pts: Vec<egui::Pos2> = w.iter().map(|p| to_screen(*p)).collect();
-                        if pts.len() >= 2 {
-                            painter.add(egui::Shape::line(pts, ts));
-                        }
+                        line3(&w, ts, None);
                     }
                 }
             }
@@ -8047,20 +8304,11 @@ impl ViewApp {
             let rapid_color = rgba(self.theme.rapid, if dimmed { 40 } else { 160 });
 
             for pl in &path.polylines {
-                let pts: Vec<egui::Pos2> = pl.pts.iter().map(|p| to_screen(*p)).collect();
-                if pts.len() < 2 {
-                    continue;
-                }
                 if pl.rapid {
-                    painter.extend(egui::Shape::dashed_line(
-                        &pts,
-                        egui::Stroke::new(1.0, rapid_color),
-                        4.0,
-                        4.0,
-                    ));
+                    line3(&pl.pts, egui::Stroke::new(1.0, rapid_color), Some((4.0, 4.0)));
                 } else {
                     let w = if selected { 2.5 } else { 1.5 };
-                    painter.add(egui::Shape::line(pts, egui::Stroke::new(w, color)));
+                    line3(&pl.pts, egui::Stroke::new(w, color), None);
                 }
             }
         }

@@ -3259,3 +3259,43 @@ fn the_stock_simulation_cost_is_measured() {
         eprintln!("bench {name}: {still:?} a frame still, {turning:?} turning");
     }
 }
+
+/// The plate with its stock simulated, under one answer to "Lines behind
+/// the simulated stock", settled and shot.
+fn plate_simulated(behind: nacs::theme::Behind, name: &str) -> image::RgbaImage {
+    let mut ws = Workspace::default();
+    ws.layout.layers.simulated_stock = true;
+    ws.options.behind = behind;
+    let mut h = open_pixels(ws);
+    settle(&mut h);
+    for _ in 0..1200 {
+        if h.state().sim_triangles().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert!(h.state().sim_triangles().is_some(), "the surface is built");
+    h.step();
+    shot(&mut h, name)
+}
+
+/// ROADMAP item 10, phase A slice 2: a path, an edge or the tool is tested
+/// against the simulated stock. Shown, every line is drawn over the stock as
+/// before; hidden, the lines the stock covers are gone; dimmed, they are
+/// there but faint. With a picture of each.
+#[test]
+fn the_stock_covers_the_lines_behind_it() {
+    use nacs::theme::Behind;
+    let shown = plate_simulated(Behind::Shown, "plate-lines-shown");
+    let dimmed = plate_simulated(Behind::Dimmed, "plate-lines-dimmed");
+    let hidden = plate_simulated(Behind::Hidden, "plate-lines-hidden");
+    // The finishing role's blue, which only a path wears: the Clear's rows
+    // run through the notch, most of them behind the plate from here.
+    let blue = |img: &image::RgbaImage| img.pixels().filter(|p| p[2] > 200 && p[0] < 140 && p[1] > 150).count();
+    let (s, d, h) = (blue(&shown), blue(&dimmed), blue(&hidden));
+    assert!(h > 50, "the paths in front of the stock are still drawn: {h} pixels");
+    assert!(h < s, "hidden draws less of the paths than shown: {h} against {s}");
+    assert!(d <= s, "dimmed draws no more at full strength than shown: {d} against {s}");
+    assert!(pixels_changed(&dimmed, &hidden) > 50, "dimmed keeps what hidden drops, faint");
+}

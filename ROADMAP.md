@@ -980,6 +980,29 @@ One page. What is built, what is next, and the debts we know about.
     cannot live with, so a slice before it makes the field follow the
     cursor by adding moves instead of starting over.
 
+    After A1 (2026-12-11): `cargo run` builds with light optimisation
+    (`[profile.dev] opt-level = 1`, the level CI tests at). The surface
+    builds 3 to 5 times faster (pocket_islands 19 s to 5 s, spline_funnel
+    7.6 to 2.4, side_slot_end 9.8 to 2.1) and the headless frame with the
+    stock drawn costs 37 ms still and 98 ms turning, where it cost 228 and
+    688. The numbers in later slices are at this level.
+
+    Slice A2 (2026-12-11): the stock covers the lines behind it. While the
+    stock is simulated, the lines a solid would hide (the blank's edges,
+    the outlines, the declared stock's boundaries, the fixtures, the tool,
+    the paths) are drawn in the stock's own pass and tested against its
+    depth, each moved two cells of the field toward the viewer first, since
+    a path runs on the floor it cut. File > Options…, "Lines behind the
+    simulated stock": dim them (the default until the user picks), hide
+    them, or draw them as before; `lines.behind` in the workspace file,
+    `nacs --options` prints it. What marks a selection, a grip or a finding
+    is never covered. With the layer off nothing is drawn differently.
+    `tests/shell_tests.rs` shoots the three (`plate-lines-shown`,
+    `-dimmed`, `-hidden`). Measured, headless on the software GPU, the
+    plate: 36 ms a frame still and 97 ms turning with the stock and its
+    lines, as before the slice (37 and 98); the lines are uploaded when
+    they change and a still frame draws no 3D.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

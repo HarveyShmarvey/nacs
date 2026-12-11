@@ -1317,6 +1317,25 @@ pub struct StockSurface {
     pub center: [f64; 3],
     pub radius: f64,
     pub id: u64,
+    /// The field's cell, mm: how far the surface may stand off the true cut.
+    pub cell: f64,
+}
+
+/// How far toward the viewer, in cells of the field, a line is moved before
+/// it is tested against the stock's surface. A path runs on the floor it cut
+/// and an edge on the face it bounds, and the surface is only true to about
+/// a cell, so without this a line on a surface flickers in and out of it.
+pub const LINE_LIFT_CELLS: f64 = 2.0;
+/// How faint a line is drawn where the stock covers it, under the option
+/// that dims it: a share of its own alpha.
+pub const LINE_BEHIND_ALPHA: f32 = 0.22;
+
+impl Lens {
+    /// A depth offset, in the units of `clip_matrix`'s depth row, that moves
+    /// a point `mm` toward the viewer.
+    pub fn depth_of(mm: f64, radius: f64) -> f32 {
+        (mm / (2.0 * radius.max(1e-6) * DEPTH_MARGIN)) as f32
+    }
 }
 
 impl StockSurface {
@@ -1421,7 +1440,7 @@ fn stock_surface_of(field: VoxField) -> Result<StockSurface, String> {
         })
         .collect();
     let tris = iso.tris.iter().flat_map(|t| t.iter().copied()).collect();
-    Ok(StockSurface { verts, tris, center, radius, id: field.id() })
+    Ok(StockSurface { verts, tris, center, radius, id: field.id(), cell: field.cell() })
 }
 
 // ---- the two stocks, and time -----------------------------------------------
