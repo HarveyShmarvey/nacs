@@ -1217,10 +1217,12 @@ pub enum Layer {
     /// The immersion field over the selected floor — what the tool would
     /// meet before a path exists (`nacs --engagement <op>`; Phase 41 slice 2).
     Engagement,
+    /// The imported model, shaded: `model.stl` beside the project.
+    Model,
 }
 
 impl Layer {
-    pub const ALL: [Layer; 9] = [
+    pub const ALL: [Layer; 10] = [
         Layer::Outlines,
         Layer::Toolpaths,
         Layer::DeclaredStock,
@@ -1230,6 +1232,7 @@ impl Layer {
         Layer::Tool,
         Layer::Annotations,
         Layer::Engagement,
+        Layer::Model,
     ];
 
     /// The checkbox's word.
@@ -1244,6 +1247,7 @@ impl Layer {
             Layer::Tool => "Tool",
             Layer::Annotations => "Annotations",
             Layer::Engagement => "Engagement",
+            Layer::Model => "Model",
         }
     }
 
@@ -1259,6 +1263,7 @@ impl Layer {
             Layer::Tool => "tool",
             Layer::Annotations => "annotations",
             Layer::Engagement => "engagement",
+            Layer::Model => "model",
         }
     }
 
@@ -1278,6 +1283,7 @@ impl Layer {
             Layer::Tool => "layer.tool",
             Layer::Annotations => "layer.annotations",
             Layer::Engagement => "layer.engagement",
+            Layer::Model => "layer.model",
         }
     }
 }
@@ -1297,6 +1303,9 @@ pub struct Layers {
     /// The immersion field (Phase 41 slice 2): off until asked for — a
     /// steering picture for the floor being worked, not the default view.
     pub engagement: bool,
+    /// The imported model, shaded. On: it draws nothing until an import
+    /// has written `model.stl`.
+    pub model: bool,
 }
 
 impl Default for Layers {
@@ -1315,6 +1324,7 @@ impl Default for Layers {
             tool: true,
             annotations: true,
             engagement: false,
+            model: true,
         }
     }
 }
@@ -1331,6 +1341,7 @@ impl Layers {
             Layer::Tool => self.tool,
             Layer::Annotations => self.annotations,
             Layer::Engagement => self.engagement,
+            Layer::Model => self.model,
         }
     }
 
@@ -1345,6 +1356,7 @@ impl Layers {
             Layer::Tool => self.tool = on,
             Layer::Annotations => self.annotations = on,
             Layer::Engagement => self.engagement = on,
+            Layer::Model => self.model = on,
         }
     }
 
@@ -1359,7 +1371,7 @@ impl Layers {
 
     /// Exactly these on, everything else off — the file's list, read back.
     pub fn from_on(on: &[Layer]) -> Layers {
-        let mut out = Layers { outlines: false, toolpaths: false, declared_stock: false, simulated_stock: false, rest_material: false, fixtures: false, tool: false, annotations: false, engagement: false };
+        let mut out = Layers { outlines: false, toolpaths: false, declared_stock: false, simulated_stock: false, rest_material: false, fixtures: false, tool: false, annotations: false, engagement: false, model: false };
         for l in on {
             out.set(*l, true);
         }

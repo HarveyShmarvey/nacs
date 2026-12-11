@@ -190,6 +190,13 @@ impl ViewApp {
             _ => None,
         }
     }
+    /// How many triangles of the imported model are in hand.
+    pub fn model_triangles(&self) -> Option<usize> {
+        match &self.model {
+            Some(Ok(m)) => Some(m.tris.len() / 3),
+            _ => None,
+        }
+    }
     pub fn theme_tool(&self) -> [u8; 3] {
         self.theme.tool
     }
@@ -662,6 +669,10 @@ struct SimGpu {
     tool_uniform: eframe::wgpu::Buffer,
     tool_bind: eframe::wgpu::BindGroup,
     tool: Option<(SimMeshGpu, [u8; 3])>,
+    /// The imported model: its own colour and depth, and its mesh.
+    model_uniform: eframe::wgpu::Buffer,
+    model_bind: eframe::wgpu::BindGroup,
+    model: Option<SimMeshGpu>,
     /// The segments on the GPU, how many, and how many the buffer can hold.
     lines: Option<(eframe::wgpu::Buffer, u32, u64)>,
     blit: eframe::wgpu::RenderPipeline,
@@ -675,9 +686,9 @@ struct SimGpu {
     /// The surface's own target, remade when the viewport changes size.
     target: Option<SimTarget>,
     /// What the target last drew: camera, mesh, colour, the lines (as a
-    /// hash) and whether the covered ones are drawn. A frame that asks for
-    /// the same again draws nothing.
-    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool, u64)>,
+    /// hash), whether the covered ones are drawn, the tool and the model
+    /// (as hashes). A frame that asks for the same again draws nothing.
+    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool, u64, u64)>,
 }
 
 struct SimMeshGpu {
@@ -832,6 +843,17 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         layout: &bgl,
         entries: &[wgpu::BindGroupEntry { binding: 0, resource: tool_uniform.as_entire_binding() }],
     });
+    let model_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("nacs sim model uniforms"),
+        size: 96,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let model_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nacs sim model bind group"),
+        layout: &bgl,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: model_uniform.as_entire_binding() }],
+    });
     let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("nacs sim lines"),
         source: wgpu::ShaderSource::Wgsl(SIM_LINE_SHADER.into()),
@@ -963,6 +985,9 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         line_bind,
         tool_uniform,
         tool_bind,
+        model_uniform,
+        model_bind,
+        model: None,
         tool: None,
         lines: None,
         blit,
@@ -1000,7 +1025,10 @@ struct SimCallback {
     behind: bool,
     /// The tool where it stands, as a solid in the theme's tool colour.
     tool: Option<(view::ToolSolid, [u8; 3])>,
-    iso: std::sync::Arc<view::StockSurface>,
+    /// The simulated stock, when its layer is on and built.
+    iso: Option<std::sync::Arc<view::StockSurface>>,
+    /// The imported model and its colour, when its layer is on and read.
+    model: Option<(std::sync::Arc<view::StockSurface>, [u8; 3])>,
     /// The surface's base colour — the theme's `sim.base` slot, carried in
     /// because the callback outlives the frame and cannot reach the app.
     base: [u8; 3],
@@ -1020,34 +1048,31 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             return Vec::new();
         };
 
-        // The upload happens when the FIELD changed and not otherwise. This
-        // is the whole performance story of the slice: an orbit re-uploads
-        // nothing, because the surface is a function of the field and the
-        // field's hash says so.
-        let stale = gpu.mesh.as_ref().is_none_or(|m| m.id != self.iso.id);
-        if stale {
-            let vbytes: &[u8] = bytemuck_cast(&self.iso.verts);
-            let ibytes: &[u8] = bytemuck_cast(&self.iso.tris);
-            let verts = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nacs sim verts"),
-                size: vbytes.len() as u64,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            let indices = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("nacs sim indices"),
-                size: ibytes.len() as u64,
-                usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            queue.write_buffer(&verts, 0, vbytes);
-            queue.write_buffer(&indices, 0, ibytes);
-            gpu.mesh = Some(SimMeshGpu {
-                verts,
-                indices,
-                n_indices: self.iso.tris.len() as u32,
-                id: self.iso.id,
-            });
+        // A mesh is uploaded when it changed and not otherwise: an orbit
+        // uploads nothing. The stock's id is its field's, the model's a
+        // hash of its triangles.
+        let upload = |label: &str, m: &view::StockSurface| {
+            let buffer = |bytes: &[u8], usage| {
+                let b = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                queue.write_buffer(&b, 0, bytes);
+                b
+            };
+            SimMeshGpu {
+                verts: buffer(bytemuck_cast(&m.verts), wgpu::BufferUsages::VERTEX),
+                indices: buffer(bytemuck_cast(&m.tris), wgpu::BufferUsages::INDEX),
+                n_indices: m.tris.len() as u32,
+                id: m.id,
+            }
+        };
+        match &self.iso {
+            Some(iso) if gpu.mesh.as_ref().is_none_or(|m| m.id != iso.id) => gpu.mesh = Some(upload("nacs sim stock", iso)),
+            None => gpu.mesh = None,
+            _ => {}
+        }
+        match &self.model {
+            Some((model, _)) if gpu.model.as_ref().is_none_or(|m| m.id != model.id) => gpu.model = Some(upload("nacs sim model", model)),
+            None => gpu.model = None,
+            _ => {}
         }
 
         if gpu.target.as_ref().is_none_or(|t| t.size != self.px) {
@@ -1071,7 +1096,8 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             h.write(c);
             h.finish() | 1
         });
-        let want = (self.clip, self.iso.id, self.base, lines_hash, self.behind, tool_hash);
+        let model_hash = self.model.as_ref().map_or(0, |(m, c)| (m.id ^ u64::from(u32::from_be_bytes([0, c[0], c[1], c[2]]))) | 1);
+        let want = (self.clip, self.iso.as_ref().map_or(0, |i| i.id), self.base, lines_hash, self.behind, tool_hash, model_hash);
         if gpu.drawn == Some(want) {
             return Vec::new();
         }
@@ -1143,8 +1169,20 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             }
             queue.write_buffer(&gpu.tool_uniform, 0, bytemuck_cast(&u));
         }
+        if let Some((_, c)) = &self.model {
+            for k in 0..3 {
+                u[20 + k] = f32::from(c[k]) / 255.0;
+            }
+            // Behind the stock by the lines' lift: where the stock is cut
+            // to the model the two surfaces meet, and the stock is the one
+            // drawn.
+            if self.iso.is_some() {
+                u[14] += self.lift;
+            }
+            queue.write_buffer(&gpu.model_uniform, 0, bytemuck_cast(&u));
+        }
 
-        let (Some(target), Some(mesh)) = (gpu.target.as_ref(), gpu.mesh.as_ref()) else {
+        let Some(target) = gpu.target.as_ref() else {
             return Vec::new();
         };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1163,15 +1201,12 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             ..Default::default()
         });
         pass.set_pipeline(&gpu.pipeline);
-        pass.set_bind_group(0, &gpu.bind_group, &[]);
-        pass.set_vertex_buffer(0, mesh.verts.slice(..));
-        pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
-        if let Some((tool, _)) = gpu.tool.as_ref() {
-            pass.set_bind_group(0, &gpu.tool_bind, &[]);
-            pass.set_vertex_buffer(0, tool.verts.slice(..));
-            pass.set_index_buffer(tool.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..tool.n_indices, 0, 0..1);
+        for (mesh, bind) in [(gpu.mesh.as_ref(), &gpu.bind_group), (gpu.model.as_ref(), &gpu.model_bind), (gpu.tool.as_ref().map(|t| &t.0), &gpu.tool_bind)] {
+            let Some(mesh) = mesh else { continue };
+            pass.set_bind_group(0, bind, &[]);
+            pass.set_vertex_buffer(0, mesh.verts.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
         }
         if let Some((buf, n, _)) = gpu.lines.as_ref().filter(|l| l.1 > 0) {
             pass.set_bind_group(0, &gpu.line_bind, &[]);
@@ -1338,6 +1373,9 @@ fn build(
         map_gesture: None,
         sim: None,
         sim_rx: None,
+        model: None,
+        model_mtime: None,
+        model_rx: None,
         annotations: d.annotations,
         emitted_moves: std::sync::Arc::new(d.emitted_moves),
         op_cursor: k,
@@ -1924,6 +1962,12 @@ pub struct ViewApp {
     /// four-megabyte mesh to say so.
     sim: Option<Result<std::sync::Arc<view::StockSurface>, String>>,
     sim_rx: Option<std::sync::mpsc::Receiver<Result<std::sync::Arc<view::StockSurface>, String>>>,
+    /// The imported model's triangles (`model.stl` beside `report.json`),
+    /// the file's time when they were read, and the read in flight. `None`
+    /// where there is no such file.
+    model: Option<Result<std::sync::Arc<view::StockSurface>, String>>,
+    model_mtime: Option<std::time::SystemTime>,
+    model_rx: Option<std::sync::mpsc::Receiver<Result<std::sync::Arc<view::StockSurface>, String>>>,
     /// The facts with a place, painted after the toolpaths — the findings' (lane A), indexed from `rows`.
     annotations: Vec<view::Annotation>,
     /// The findings pane's rows — the check's check result, the error first.
@@ -3896,6 +3940,9 @@ impl ViewApp {
     fn layer_notes(&self) -> Vec<(Layer, String, bool)> {
         let layers = self.layout.layers;
         let mut out = Vec::new();
+        if let (true, Some(Err(reason))) = (layers.get(Layer::Model), &self.model) {
+            out.push((Layer::Model, reason.clone(), true));
+        }
         if layers.get(Layer::SimulatedStock) {
             if let Some(Err(reason)) = &self.sim {
                 out.push((Layer::SimulatedStock, reason.clone(), true));
@@ -4860,6 +4907,9 @@ impl ViewApp {
     fn show_proposals(&mut self) {
         self.report_mtime = None;
         self.report_read = false;
+        self.model = None;
+        self.model_mtime = None;
+        self.model_rx = None;
         self.stock_mtime = None;
         self.poll_report();
         self.poll_stock_proposal();
@@ -7460,6 +7510,38 @@ impl ViewApp {
         }
     }
 
+    /// The imported model's triangles, read on a worker thread when the
+    /// file beside the report appears or its time moves. The frame itself
+    /// only asks the file's time.
+    fn poll_model(&mut self, ctx: &egui::Context) {
+        let path = self.report_path.with_file_name("model.stl");
+        let mtime = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if mtime != self.model_mtime && self.model_rx.is_none() {
+            self.model_mtime = mtime;
+            self.model = None;
+            if mtime.is_some() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = tx.send(view::model_surface(&path).map(std::sync::Arc::new));
+                });
+                self.model_rx = Some(rx);
+            }
+        }
+        if let Some(rx) = &self.model_rx {
+            match rx.try_recv() {
+                Ok(result) => {
+                    self.model = Some(result);
+                    self.model_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(100)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.model = Some(Err(String::from("Reading model.stl failed. See console for details.")));
+                    self.model_rx = None;
+                }
+            }
+        }
+    }
+
     /// The swept stock surface, built on a worker thread when its layer is
     /// on and the surface in hand is stale (the cursor moved). Progress and
     /// failure report to the status line, never to a pane.
@@ -7776,6 +7858,9 @@ impl ViewApp {
         if layers.simulated_stock {
             self.poll_stock_surface(ui.ctx());
         }
+        if layers.model {
+            self.poll_model(ui.ctx());
+        }
         if layers.rest_material {
             self.poll_rest_material(ui.ctx());
         }
@@ -8061,7 +8146,15 @@ impl ViewApp {
         // line goes to the stock's own pass, where its depth buffer hides
         // or dims the covered part; otherwise it is painted here as ever.
         // What marks a selection, a finding or a grip is never handed over.
-        let depth_lines: Option<DepthLines> = (layers.simulated_stock && matches!(self.sim, Some(Ok(_))) && self.options.behind != crate::theme::Behind::Shown).then(DepthLines::default);
+        let sim_surface = match &self.sim {
+            Some(Ok(s)) if layers.simulated_stock => Some(s.clone()),
+            _ => None,
+        };
+        let model_surface = match &self.model {
+            Some(Ok(m)) if layers.model => Some(m.clone()),
+            _ => None,
+        };
+        let depth_lines: Option<DepthLines> = ((sim_surface.is_some() || model_surface.is_some()) && self.options.behind != crate::theme::Behind::Shown).then(DepthLines::default);
         let line3 = |pts: &[[f64; 3]], stroke: egui::Stroke, dash: Option<(f32, f32)>| {
             if pts.len() < 2 {
                 return;
@@ -8157,70 +8250,40 @@ impl ViewApp {
         // layer (they are painted after, and are not depth-tested against
         // the stock, which is a decision and not an oversight).
         let mut tool_is_solid = false;
-        if layers.simulated_stock {
-            if let Some(Ok(surface)) = &self.sim {
-                // ONE MESH, in depth order — not a shape per triangle.
-                //
-                // TRIANGLES, not quads: a heightfield cell whose corners
-                // straddle a wall is non-planar, and its projection can be
-                // non-convex (a bowtie at an oblique orbit), which a convex
-                // fill would paint outside the true silhouette — at exactly
-                // the walls the shading exists to make legible. A triangle
-                // is convex under any projection.
-                //
-                // But a triangle is not safe to STROKE, and each one used to
-                // carry a hairline of its own colour to close the seam that
-                // a per-shape fill feathers. A heightfield projects a few
-                // near-degenerate slivers at any given camera — two corners
-                // landing a thousandth of a pixel apart is an ordinary,
-                // CORRECT projection — and stroking a closed path with a
-                // 180-degree hairpin sends the miter join to infinity. Two
-                // such triangles out of a hundred thousand put vertices
-                // 29,784 px from the centre of an 875 px viewport: the
-                // slivers that ran off the frame in every direction,
-                // measured by tessellating these very shapes.
-                //
-                // A raw mesh has no stroke to blow up and no per-shape
-                // feathering to seam, so the hairline has nothing left to
-                // fix — the triangles share their corner vertices exactly.
-                // It is also one shape where there were 105,876.
-                //
-                // `base` is the running vertex count and MUST be added to
-                // every index: the one real hazard of concatenating into a
-                // shared buffer, which is why the indices are written
-                // relative to it and never to zero.
-                // Four times the stock's own sphere: the rapids and the
-                // tool's holder stand well clear of the stock and are
-                // tested against the same depth.
-                let radius = 4.0 * surface.depth_radius(self.cam.target);
-                // The tool as a solid (slice A3), in the pass that has a
-                // depth buffer to stand it in; without the pass it is the
-                // rings and meridians below.
-                let tool_solid = pose.filter(|_| layers.tool).and_then(|(tip, t)| {
-                    let tool = self.part.tools.get(&t)?;
-                    Some((view::tool_solid(&view::Silhouette::of(tool), tip), self.theme.tool))
-                });
-                tool_is_solid = tool_solid.is_some();
-                let clip = self.cam.lens().clip_matrix(
-                    f64::from(rect.width()),
-                    f64::from(rect.height()),
-                    radius,
-                );
-                let px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
-                painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
-                    rect,
-                    SimCallback {
-                        clip,
-                        px,
-                        iso: surface.clone(),
-                        base: self.theme.sim_base,
-                        lines: depth_lines.clone().unwrap_or_default(),
-                        lift: view::Lens::depth_of(view::LINE_LIFT_CELLS * surface.cell, radius),
-                        behind: self.options.behind == crate::theme::Behind::Dimmed,
-                        tool: tool_solid,
-                    },
-                ));
-            }
+        if sim_surface.is_some() || model_surface.is_some() {
+            // Depth is cut to four times the solids' own sphere: the rapids
+            // and the tool's holder stand well clear of the stock and are
+            // tested against the same depth.
+            let radius = 4.0 * sim_surface.iter().chain(model_surface.iter()).map(|s| s.depth_radius(self.cam.target)).fold(0.0, f64::max);
+            // How far a line is lifted off a surface it lies on: two cells
+            // of the stock, or three times the model's facet tolerance.
+            let lift_mm = sim_surface.as_ref().map_or(0.3, |s| view::LINE_LIFT_CELLS * s.cell);
+            // The tool as a solid (slice A3), in the pass that has a depth
+            // buffer to stand it in; without the pass it is the rings and
+            // meridians below.
+            let tool_solid = pose.filter(|_| layers.tool).and_then(|(tip, t)| {
+                let tool = self.part.tools.get(&t)?;
+                Some((view::tool_solid(&view::Silhouette::of(tool), tip), self.theme.tool))
+            });
+            tool_is_solid = tool_solid.is_some();
+            let clip = self.cam.lens().clip_matrix(f64::from(rect.width()), f64::from(rect.height()), radius);
+            let px = [(rect.width() * ppp).round().max(1.0) as u32, (rect.height() * ppp).round().max(1.0) as u32];
+            painter.add(eframe::egui_wgpu::Callback::new_paint_callback(
+                rect,
+                SimCallback {
+                    clip,
+                    px,
+                    iso: sim_surface,
+                    // Between the outlines' colour and the stock's: the
+                    // part, told from both.
+                    model: model_surface.map(|m| (m, std::array::from_fn(|k| ((u16::from(self.theme.wire[k]) + u16::from(self.theme.sim_base[k])) / 2) as u8))),
+                    base: self.theme.sim_base,
+                    lines: depth_lines.clone().unwrap_or_default(),
+                    lift: view::Lens::depth_of(lift_mm, radius),
+                    behind: self.options.behind == crate::theme::Behind::Dimmed,
+                    tool: tool_solid,
+                },
+            ));
         }
 
         // The immersion field (Phase 41 slice 2): one filled square per

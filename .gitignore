@@ -43,3 +43,7 @@ __pycache__/
 # The window's saved Output log (Output > Save writes <name>.log into the
 # project folder): a record of one session, never committed
 *.cam/*.log
+
+# The imported model as triangles, written by the import for the window's
+# Model layer: derived from the STEP, never committed
+*.cam/model.stl

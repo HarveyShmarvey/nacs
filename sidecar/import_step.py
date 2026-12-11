@@ -4267,6 +4267,47 @@ def build_outputs(step_path, entries, proposals, n_faces, meta):
     return report_text, part_text
 
 
+# The picture's tolerances: how far a facet of `model.stl` may stand off the
+# true surface (mm) and how far two facets on a curve may turn (radians). For
+# looking at only; nothing is machined or measured from this file.
+MODEL_DEFLECTION_MM = 0.1
+MODEL_ANGULAR_DEFLECTION = 0.3
+
+
+def model_stl_text(solid):
+    """The whole solid as one ASCII STL, as it stands after --up and
+    --origin: every face's triangles, wound outward, in the kernel's face
+    order, so the same import writes the same bytes."""
+    from OCP.BRep import BRep_Tool
+    from OCP.BRepMesh import BRepMesh_IncrementalMesh
+    from OCP.TopAbs import TopAbs_Orientation
+    from OCP.TopLoc import TopLoc_Location
+
+    BRepMesh_IncrementalMesh(solid.wrapped, MODEL_DEFLECTION_MM, False,
+                             MODEL_ANGULAR_DEFLECTION, True)
+    lines = ["solid model"]
+    for face in solid.Faces():
+        loc = TopLoc_Location()
+        tri = BRep_Tool.Triangulation_s(face.wrapped, loc)
+        if tri is None:
+            continue
+        trsf = loc.Transformation()
+        flip = face.wrapped.Orientation() == TopAbs_Orientation.TopAbs_REVERSED
+        for k in range(1, tri.NbTriangles() + 1):
+            i1, i2, i3 = tri.Triangle(k).Get()
+            if flip:
+                i2, i3 = i3, i2
+            lines.append("  facet normal 0 0 0")
+            lines.append("    outer loop")
+            for idx in (i1, i2, i3):
+                p = tri.Node(idx).Transformed(trsf)
+                lines.append(f"      vertex {fmt(p.X())} {fmt(p.Y())} {fmt(p.Z())}")
+            lines.append("    endloop")
+            lines.append("  endfacet")
+    lines.append("endsolid model")
+    return "\n".join(lines) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("step", type=Path, help="input STEP file")
@@ -4343,6 +4384,14 @@ def main():
     (args.outdir / "report.json").write_text(report_text, encoding="utf-8", newline="\n")
     if part_text is not None:
         (args.outdir / "proposed.part").write_text(part_text, encoding="utf-8", newline="\n")
+    # The model as triangles, for the window to draw. A picture only: a
+    # model the mesher refuses still imports.
+    try:
+        (args.outdir / "model.stl").write_text(model_stl_text(solid), encoding="utf-8", newline="\n")
+    except Exception as e:
+        # An earlier import's picture is not this model's.
+        (args.outdir / "model.stl").unlink(missing_ok=True)
+        print(f"warning: no model.stl, the picture of the model: {e}", file=sys.stderr)
 
     # Count face statuses, not proposals -- a grouped pocket is one proposal
     # owned by several proposed faces, and the summary must agree with the

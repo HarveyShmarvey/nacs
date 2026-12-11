@@ -405,6 +405,11 @@ fn test_sidecar_golden() {
         let golden = fs::read_to_string(golden_proposed).expect("failed to read proposed golden");
         assert_eq!(proposed, golden, "{step}: proposed.part diverged from its golden");
 
+        // The picture of the model: written, and readable as triangles.
+        // Not pinned byte for byte; the mesher's triangles are its own.
+        let model = nacs::mesh::read_stl(&outdir.join("model.stl")).unwrap_or_else(|e| panic!("{step}: model.stl: {e}"));
+        assert!(model.len() >= 12, "{step}: model.stl holds a closed solid's triangles, not {}", model.len());
+
         let _ = fs::remove_dir_all(&outdir);
     }
 }

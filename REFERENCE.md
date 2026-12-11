@@ -195,6 +195,7 @@ Every act below is a palette entry (`p`), many a button; a key where one is boun
 - `layer.tool` — show or hide the Tool layer  (·)
 - `layer.annotations` — show or hide the Annotations layer  (·)
 - `layer.engagement` — show or hide the Engagement layer — what the tool would meet on the selected floor, before a path exists  (·)
+- `layer.model` — show or hide the Model layer: the imported model, shaded  (·)
 
 ## The menu — `λ` at the left end of the sidebar's first row
 
@@ -253,6 +254,7 @@ The job's verbs first, then the submenus; every row is an act above, named here 
 - Tool — `layer.tool`
 - Annotations — `layer.annotations`
 - Engagement — `layer.engagement`
+- Model — `layer.model`
 - Program line numbers — `program.numbers`
 - Program minimap — `program.minimap`
 
