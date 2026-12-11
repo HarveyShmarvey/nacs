@@ -980,6 +980,13 @@ One page. What is built, what is next, and the debts we know about.
     cannot live with, so a slice before it makes the field follow the
     cursor by adding moves instead of starting over.
 
+    After A1 (2026-12-11): `cargo run` builds with light optimisation
+    (`[profile.dev] opt-level = 1`, the level CI tests at). The surface
+    builds 3 to 5 times faster (pocket_islands 19 s to 5 s, spline_funnel
+    7.6 to 2.4, side_slot_end 9.8 to 2.1) and the headless frame with the
+    stock drawn costs 37 ms still and 98 ms turning, where it cost 228 and
+    688. The numbers in later slices are at this level.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

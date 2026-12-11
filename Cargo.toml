@@ -42,6 +42,13 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 # skips the sidecar tests when it is absent.
 
 
+# `cargo run` and `cargo test` build with light optimisation, the level CI has
+# always tested at. Measured 2026-12-11: the stock surface builds 3 to 5 times
+# faster (pocket_islands 19 s to 5 s) and a headless frame costs 37 ms where it
+# cost 228. The first build is slower; debug assertions and overflow checks stay.
+[profile.dev]
+opt-level = 1
+
 # The offsetter's own debug assertions are off in every profile: on curved_rails_offset.cam
 # a deep offset level trips an internal slice-stitching check by nine millionths of a
 # millimetre while the result is complete. Release never runs that check; debug must not
