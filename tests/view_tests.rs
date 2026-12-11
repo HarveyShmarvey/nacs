@@ -1718,6 +1718,46 @@ fn test_the_tool_body_is_the_silhouette_s_own_ladder() {
     assert!(!declared && (top - 20.0).abs() < 1e-9, "four radii of a dia-10 rod: {top}");
 }
 
+/// The tool's solid is the same ladder turned about the axis: every vertex
+/// stands at the silhouette's radius for its height (or on the axis, a
+/// disc's centre), every normal is a unit, the holder's body is its widest
+/// turn and a shoulder is a flat ring facing along the axis.
+#[test]
+fn test_the_tool_solid_is_the_silhouette_turned() {
+    let p = load("spline_funnel_holder.cam");
+    let sil = view::Silhouette::of(p.tools.get(&10).unwrap());
+    let tip = [10.0, 20.0, -5.0];
+    let solid = view::tool_solid(&sil, tip);
+    assert!(solid.tris.len() % 3 == 0 && solid.tris.iter().all(|i| (*i as usize) < solid.verts.len()));
+    let mut widest = 0.0f64;
+    let mut flats = 0;
+    for v in &solid.verts {
+        let (x, y, h) = (f64::from(v[0]) - tip[0], f64::from(v[1]) - tip[1], f64::from(v[2]) - tip[2]);
+        let r = (x * x + y * y).sqrt();
+        widest = widest.max(r);
+        let on_ladder = (r - sil.radius_at(h - 1e-4)).abs() < 1e-3 || (r - sil.radius_at(h + 1e-4)).abs() < 1e-3;
+        assert!(r < 1e-4 || on_ladder, "a vertex at h {h:.3} stands at the silhouette's radius or on the axis: {r}");
+        let n = (f64::from(v[3]).powi(2) + f64::from(v[4]).powi(2) + f64::from(v[5]).powi(2)).sqrt();
+        assert!((n - 1.0).abs() < 1e-4, "a unit normal: {n}");
+        if v[5].abs() > 0.999 {
+            flats += 1;
+        }
+    }
+    assert!((widest - 25.0).abs() < 1e-4, "the holder body's radius: {widest}");
+    // The tip's disc, the top's, and at least the shoulder under the holder.
+    assert!(flats >= 3 * 2 * (view::TOOL_SOLID_FACETS + 1), "discs and shoulders face along the axis: {flats} vertices");
+
+    // A ball's tip is a point and its curve is bands, none of them flat.
+    let ball = load("sphere.cam");
+    let sil = ball.tools.values().map(view::Silhouette::of).find(|s| matches!(s, nacs::parse::Silhouette::Ball { .. })).expect("sphere.cam cuts with a ball");
+    let solid = view::tool_solid(&sil, [0.0; 3]);
+    let lowest = solid.verts.iter().map(|v| v[2]).fold(f32::MAX, f32::min);
+    assert!(lowest.abs() < 1e-6, "the ball's tip is at the tip: {lowest}");
+    let nacs::parse::Silhouette::Ball { r, .. } = &sil else { unreachable!() };
+    let down = solid.verts.iter().filter(|v| f64::from(v[2]) < *r - 1e-3 && v[5] < -0.999).count();
+    assert_eq!(down, 0, "no flat face down within the ball's own curve");
+}
+
 /// The fixture's keep-outs are their declared boxes: `floor_clamped`'s
 /// `ToeClamp Box(w=14, l=24, h=25, x=48, y=18, z=0)` draws two rectangles
 /// at z 0 and z 25 on those corners, and four uprights.

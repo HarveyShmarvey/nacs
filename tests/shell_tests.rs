@@ -3299,3 +3299,43 @@ fn the_stock_covers_the_lines_behind_it() {
     assert!(d <= s, "dimmed draws no more at full strength than shown: {d} against {s}");
     assert!(pixels_changed(&dimmed, &hidden) > 50, "dimmed keeps what hidden drops, faint");
 }
+
+/// ROADMAP item 10, phase A slice 3: with the stock simulated the tool is a
+/// solid in the theme's tool colour, lit like the stock, and the stock
+/// covers the part of it that is in the cut. With a picture.
+#[test]
+fn the_tool_is_a_solid_while_the_stock_is_simulated() {
+    let mut ws = Workspace::default();
+    ws.layout.layers.simulated_stock = true;
+    let mut h = open_pixels(ws);
+    settle(&mut h);
+    // The Clear's block, a move into it: the tool stands in the notch.
+    row(&h, "[1] Clear").click();
+    settle(&mut h);
+    for _ in 0..1200 {
+        if h.state().sim_triangles().is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.step();
+    }
+    assert!(h.state().sim_triangles().is_some(), "the surface is built");
+    h.step();
+    let img = shot(&mut h, "plate-tool-solid");
+    // The tool's own hue at more than a few brightnesses: a lit body, where
+    // the rings and meridians were one flat colour.
+    let base = h.state().theme_tool();
+    let mut levels = std::collections::BTreeSet::new();
+    let mut area = 0;
+    for p in img.pixels() {
+        let (r, g, b) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
+        let (br, bg, bb) = (i32::from(base[0]), i32::from(base[1]), i32::from(base[2]));
+        // The same hue: channel ratios as the base's.
+        if p[3] == 255 && g > 40 && (r * bg - g * br).abs() < 12 * bg && (b * bg - g * bb).abs() < 12 * bg && (br - bg).abs() + (bb - bg).abs() > 30 {
+            levels.insert(p[1] / 8);
+            area += 1;
+        }
+    }
+    assert!(area > 300, "the tool fills an area, not a few lines: {area} pixels");
+    assert!(levels.len() >= 3, "lit: {} brightnesses of the tool's colour", levels.len());
+}

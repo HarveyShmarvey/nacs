@@ -190,6 +190,9 @@ impl ViewApp {
             _ => None,
         }
     }
+    pub fn theme_tool(&self) -> [u8; 3] {
+        self.theme.tool
+    }
     pub fn theme_sim_base(&self) -> [u8; 3] {
         self.theme.sim_base
     }
@@ -654,6 +657,11 @@ struct SimGpu {
     line_behind: eframe::wgpu::RenderPipeline,
     line_uniform: eframe::wgpu::Buffer,
     line_bind: eframe::wgpu::BindGroup,
+    /// The tool's solid: its own colour, and its mesh with the hash it was
+    /// uploaded for.
+    tool_uniform: eframe::wgpu::Buffer,
+    tool_bind: eframe::wgpu::BindGroup,
+    tool: Option<(SimMeshGpu, [u8; 3])>,
     /// The segments on the GPU, how many, and how many the buffer can hold.
     lines: Option<(eframe::wgpu::Buffer, u32, u64)>,
     blit: eframe::wgpu::RenderPipeline,
@@ -669,7 +677,7 @@ struct SimGpu {
     /// What the target last drew: camera, mesh, colour, the lines (as a
     /// hash) and whether the covered ones are drawn. A frame that asks for
     /// the same again draws nothing.
-    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool)>,
+    drawn: Option<([f32; 16], u64, [u8; 3], u64, bool, u64)>,
 }
 
 struct SimMeshGpu {
@@ -813,6 +821,17 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         multiview_mask: None,
         cache: None,
     });
+    let tool_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("nacs sim tool uniforms"),
+        size: 96,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let tool_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("nacs sim tool bind group"),
+        layout: &bgl,
+        entries: &[wgpu::BindGroupEntry { binding: 0, resource: tool_uniform.as_entire_binding() }],
+    });
     let line_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("nacs sim lines"),
         source: wgpu::ShaderSource::Wgsl(SIM_LINE_SHADER.into()),
@@ -942,6 +961,9 @@ fn init_sim_gpu(rs: &eframe::egui_wgpu::RenderState) {
         line_behind,
         line_uniform,
         line_bind,
+        tool_uniform,
+        tool_bind,
+        tool: None,
         lines: None,
         blit,
         blit_bgl,
@@ -976,6 +998,8 @@ struct SimCallback {
     lift: f32,
     /// Whether a covered line is drawn faint (or not at all).
     behind: bool,
+    /// The tool where it stands, as a solid in the theme's tool colour.
+    tool: Option<(view::ToolSolid, [u8; 3])>,
     iso: std::sync::Arc<view::StockSurface>,
     /// The surface's base colour — the theme's `sim.base` slot, carried in
     /// because the callback outlives the frame and cannot reach the app.
@@ -1040,9 +1064,37 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             h.write(bytemuck_cast(&lines));
             h.finish()
         };
-        let want = (self.clip, self.iso.id, self.base, lines_hash, self.behind);
+        let tool_hash = self.tool.as_ref().map_or(0, |(t, c)| {
+            use std::hash::Hasher;
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            h.write(bytemuck_cast(&t.verts));
+            h.write(c);
+            h.finish() | 1
+        });
+        let want = (self.clip, self.iso.id, self.base, lines_hash, self.behind, tool_hash);
         if gpu.drawn == Some(want) {
             return Vec::new();
+        }
+        match &self.tool {
+            Some((solid, color)) if gpu.tool.as_ref().is_none_or(|(m, _)| m.id != tool_hash) => {
+                let (vb, ib) = (bytemuck_cast(&solid.verts), bytemuck_cast(&solid.tris));
+                let buffer = |label, bytes: &[u8], usage| {
+                    let b = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+                    queue.write_buffer(&b, 0, bytes);
+                    b
+                };
+                gpu.tool = Some((
+                    SimMeshGpu {
+                        verts: buffer("nacs sim tool verts", vb, wgpu::BufferUsages::VERTEX),
+                        indices: buffer("nacs sim tool indices", ib, wgpu::BufferUsages::INDEX),
+                        n_indices: solid.tris.len() as u32,
+                        id: tool_hash,
+                    },
+                    *color,
+                ));
+            }
+            None => gpu.tool = None,
+            _ => {}
         }
         if gpu.drawn.is_none_or(|d| d.3 != lines_hash) {
             let bytes = bytemuck_cast(&lines);
@@ -1085,6 +1137,12 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
             if gpu.srgb { 1.0 } else { 0.0 },
         ]);
         queue.write_buffer(&gpu.uniform, 0, bytemuck_cast(&u));
+        if let Some((_, c)) = &gpu.tool {
+            for k in 0..3 {
+                u[20 + k] = f32::from(c[k]) / 255.0;
+            }
+            queue.write_buffer(&gpu.tool_uniform, 0, bytemuck_cast(&u));
+        }
 
         let (Some(target), Some(mesh)) = (gpu.target.as_ref(), gpu.mesh.as_ref()) else {
             return Vec::new();
@@ -1109,6 +1167,12 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
         pass.set_vertex_buffer(0, mesh.verts.slice(..));
         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
         pass.draw_indexed(0..mesh.n_indices, 0, 0..1);
+        if let Some((tool, _)) = gpu.tool.as_ref() {
+            pass.set_bind_group(0, &gpu.tool_bind, &[]);
+            pass.set_vertex_buffer(0, tool.verts.slice(..));
+            pass.set_index_buffer(tool.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..tool.n_indices, 0, 0..1);
+        }
         if let Some((buf, n, _)) = gpu.lines.as_ref().filter(|l| l.1 > 0) {
             pass.set_bind_group(0, &gpu.line_bind, &[]);
             pass.set_vertex_buffer(0, buf.slice(..));
@@ -1141,7 +1205,7 @@ impl eframe::egui_wgpu::CallbackTrait for SimCallback {
 /// padding at these sizes, and have no invalid bit patterns — the three
 /// conditions that make the reinterpretation sound.
 fn bytemuck_cast<T: Copy>(v: &[T]) -> &[u8] {
-    // SAFETY: `T` here is only ever `[f32; 6]`, `[f32; 14]`, `f32` or `u32` (see the call
+    // SAFETY: `T` here is only ever `[f32; 6]`, `[f32; 14]`, `f32`, `u32` or `u8` (see the call
     // sites); each is `Copy`, densely packed, and valid for every bit
     // pattern, so a read-only view of its bytes cannot observe uninitialised
     // memory or an invalid value. The lifetime is tied to `v`.
@@ -8092,6 +8156,7 @@ impl ViewApp {
         // surface is what the edges promised, and the paths stay the loudest
         // layer (they are painted after, and are not depth-tested against
         // the stock, which is a decision and not an oversight).
+        let mut tool_is_solid = false;
         if layers.simulated_stock {
             if let Some(Ok(surface)) = &self.sim {
                 // ONE MESH, in depth order — not a shape per triangle.
@@ -8128,6 +8193,14 @@ impl ViewApp {
                 // tool's holder stand well clear of the stock and are
                 // tested against the same depth.
                 let radius = 4.0 * surface.depth_radius(self.cam.target);
+                // The tool as a solid (slice A3), in the pass that has a
+                // depth buffer to stand it in; without the pass it is the
+                // rings and meridians below.
+                let tool_solid = pose.filter(|_| layers.tool).and_then(|(tip, t)| {
+                    let tool = self.part.tools.get(&t)?;
+                    Some((view::tool_solid(&view::Silhouette::of(tool), tip), self.theme.tool))
+                });
+                tool_is_solid = tool_solid.is_some();
                 let clip = self.cam.lens().clip_matrix(
                     f64::from(rect.width()),
                     f64::from(rect.height()),
@@ -8144,6 +8217,7 @@ impl ViewApp {
                         lines: depth_lines.clone().unwrap_or_default(),
                         lift: view::Lens::depth_of(view::LINE_LIFT_CELLS * surface.cell, radius),
                         behind: self.options.behind == crate::theme::Behind::Dimmed,
+                        tool: tool_solid,
                     },
                 ));
             }
@@ -8270,7 +8344,7 @@ impl ViewApp {
             for w in self.fixture.iter().filter(|_| layers.fixtures) {
                 line3(w, fx, None);
             }
-            if let (true, Some((tip, t))) = (layers.tool, pose) {
+            if let (true, Some((tip, t))) = (layers.tool && !tool_is_solid, pose) {
                 if let Some(tool) = self.part.tools.get(&t) {
                     let sil = view::Silhouette::of(tool);
                     let ts = egui::Stroke::new(1.0, rgba(self.theme.tool, 220));
