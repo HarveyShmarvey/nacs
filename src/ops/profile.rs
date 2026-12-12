@@ -1705,7 +1705,7 @@ mod tests {
 
     fn wall_part(comp: CompMode) -> (Part, Operation) {
         let mut p = Part::default();
-        p.tools.insert(5, crate::parse::Tool { num: 5, name: "Endmill".into(), dia: 10.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(5, crate::parse::Tool { num: 5, name: "Endmill".into(), dia: 10.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let op = Operation {
             op_type: crate::parse::OpType::Side,
             tool_num: 5,

@@ -3362,7 +3362,7 @@ mod tests {
     // kept so the callers read as before).
     fn revolve_part(dia: f64, _height: f64, r_ball: f64) -> (Part, Operation, Feature) {
         let mut p = Part::default();
-        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let feature = Feature::Sphere { dia, x: 50.0, y: 40.0, z: 0.0 };
         let op = Operation {
             op_type: crate::parse::OpType::Copy,
@@ -3443,7 +3443,7 @@ mod tests {
         p.global_feed = 600.0;
         p.global_plunge = 200.0;
         p.global_clearance_z = 40.0;
-        p.tools.insert(10, Tool { num: 10, name: "Ballmill".into(), dia: 2.0 * r_ball, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(10, Tool { num: 10, name: "Ballmill".into(), dia: 2.0 * r_ball, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let feature = Feature::SplineRevolve { meridian, x: 50.0, y: 40.0, z: 0.0, file: "test".into() };
         p.features.insert("Cap".into(), feature.clone());
         let op = Operation {
@@ -3962,7 +3962,7 @@ mod tests {
         p.global_clearance_z = 40.0;
         // stock.z stays the default 0, so the mouth plane is z = 0 and the
         // meridian's own z values read directly as world coordinates.
-        p.tools.insert(10, Tool { num: 10, name: "Ballmill".into(), dia: 2.0 * r_ball, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(10, Tool { num: 10, name: "Ballmill".into(), dia: 2.0 * r_ball, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let feature = Feature::SplineRevolveFunnel { meridian, x: 50.0, y: 40.0, file: "test".into() };
         p.features.insert("Funnel".into(), feature.clone());
         let op = Operation {
@@ -5199,7 +5199,7 @@ mod tests {
             !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
         }
         let mut p = Part::default();
-        p.tools.insert(5, Tool { num: 5, name: "Endmill".into(), dia: 10.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(5, Tool { num: 5, name: "Endmill".into(), dia: 10.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let mut op = Operation {
             op_type: crate::parse::OpType::Side,
             tool_num: 5,
@@ -5360,7 +5360,7 @@ mod tests {
             crate::mesh::Tri { v: [[0.0, 0.0, h], [20.0, 20.0, h], [0.0, 20.0, h]] },
         ];
         let mut p = Part::default();
-        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let feature = Feature::Mesh { triangles: plate, x: 0.0, y: 0.0, z: 0.0, file: "plate".into() };
         let op = Operation {
             op_type: crate::parse::OpType::Copy,
@@ -5500,7 +5500,7 @@ mod tests {
         )
         .unwrap();
         let mut p = Part::default();
-        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        p.tools.insert(9, Tool { num: 9, name: "Ballmill".into(), dia: r_ball * 2.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         let feature =
             Feature::NurbsPatch { surface, x: 0.0, y: 0.0, z: 0.0, file: "sheet".into() };
         let op = Operation {

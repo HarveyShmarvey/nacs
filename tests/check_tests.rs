@@ -9727,18 +9727,64 @@ fn test_travel_check_is_silent_unless_both_homes_speak() {
     }
 }
 
-/// The Z rulings, both doors: `travel_z` rejects by name in the machine
-/// file, `datum z=` rejects by name in the part — neither is silently
-/// unknown, because each names exactly why Z is not checkable today.
+/// Z travel (ROADMAP item 10, slice B3): the gauge line's machine Z is the
+/// program's Z plus the datum's z plus the tool's gauge_len. The fixture
+/// stands inside the span; a setup too high cannot lift the tool to
+/// clearance_z, one too low cannot reach the cut, and each is said with
+/// its three numbers.
 #[test]
-fn test_the_z_doors_reject_by_name() {
-    let err = parse::parse_machine("name m\ntravel_z -508 0\n").unwrap_err();
-    assert!(err.contains("travel_z is declined by name") && err.contains("H VALUE"), "{err}");
-
+fn test_z_travel_is_checked_from_the_tools_gauge_length() {
     let main_src = fs::read_to_string("floor_travel.cam/main.part").expect("failed to read main.part");
-    let with_z = main_src.replace("datum x=-500.0 y=-200.0", "datum x=-500.0 y=-200.0 z=-400.0");
-    let err = parse::parse_project_with_base(&with_z, None, Some(std::path::Path::new("floor_travel.cam"))).unwrap_err();
-    assert!(err.contains("datum takes no z"), "{err}");
+    let findings = |src: &str| {
+        let part = parse::parse_project_with_base(src, None, Some(std::path::Path::new("floor_travel.cam"))).expect("parses");
+        let (_, em) = gcode::program_with_moves(&part).expect("emits");
+        stock::envelope_findings(&part, &em)
+    };
+    assert!(findings(&main_src).is_empty(), "the fixture is inside its Z span");
+
+    // clearance_z 25 - 100 + 120 = 45, past the top of -508 .. 0.
+    let high = findings(&main_src.replace("z=-300.0", "z=-100.0"));
+    assert_eq!(high.len(), 1, "{high:?}");
+    assert!(high[0].message.contains("drives Z to 45.000") && high[0].message.contains("too long to lift"), "{}", high[0].message);
+    assert!(high[0].message.contains("25.000 in the program + the datum's -100.000 + the tool's gauge_len 120.000"), "{}", high[0].message);
+
+    // The cut at -0.5 - 640 + 120 = -520.5, under the floor of the span.
+    let low = findings(&main_src.replace("z=-300.0", "z=-640.0"));
+    assert_eq!(low.len(), 1, "{low:?}");
+    assert!(low[0].message.contains("drives Z to -520.500") && low[0].message.contains("too short to reach"), "{}", low[0].message);
+}
+
+/// A tool with no gauge_len cannot be placed on the machine's Z: the check
+/// says so by name and finds nothing. A datum with no z makes no Z claim,
+/// as a part with no datum makes none in X and Y.
+#[test]
+fn test_z_travel_declines_without_a_gauge_length_and_is_silent_without_a_datum_z() {
+    let main_src = fs::read_to_string("floor_travel.cam/main.part").expect("failed to read main.part");
+    let findings = |src: &str| {
+        let part = parse::parse_project_with_base(src, None, Some(std::path::Path::new("floor_travel.cam"))).expect("parses");
+        let (_, em) = gcode::program_with_moves(&part).expect("emits");
+        stock::envelope_findings(&part, &em)
+    };
+    let bare = findings(&main_src.replace(", gauge_len=120.0", "").replace("z=-300.0", "z=-100.0"));
+    assert_eq!(bare.len(), 1, "{bare:?}");
+    assert_eq!(bare[0].family, parse::FindingFamily::Decline);
+    assert!(bare[0].message.contains("T5 declares no gauge_len"), "{}", bare[0].message);
+
+    assert!(findings(&main_src.replace(" z=-100.0", "").replace(" z=-300.0", "")).is_empty(), "no datum z, no Z claim");
+}
+
+/// The three Z numbers at their parse: a gauge line below where the tool
+/// leaves its holder is refused, and an inch part's lengths become mm.
+#[test]
+fn test_gauge_len_and_datum_z_parse_in_the_parts_units() {
+    let err = parse::parse_project("units mm\nfeed 100\nplunge 50\nrapid_z 5\nclearance_z 10\nspindle 1000\nstock Box(w=10, l=10, h=10, x=0, y=0, z=0)\ntool T1 Endmill(dia=6.0, stickout=40.0, gauge_len=30.0)\n", None).unwrap_err();
+    assert!(err.contains("gauge_len (30.000mm) is shorter than stickout"), "{err}");
+
+    let p = parse::parse_project("units inch\nfeed 10\nplunge 5\nrapid_z 0.2\nclearance_z 1\nspindle 1000\nstock Box(w=1, l=1, h=1, x=0, y=0, z=0)\ndatum x=-20 y=-8 z=-12\ntool T1 Endmill(dia=0.25, gauge_len=4.0)\n", None).expect("parses");
+    assert!((p.datum_z.unwrap() + 12.0 * 25.4).abs() < 1e-9);
+    assert!((p.tools[&1].gauge_len.unwrap() - 4.0 * 25.4).abs() < 1e-9);
+    let m = parse::parse_machine("name m\nunits inch\ntravel_z -20 0\n").expect("parses");
+    assert!((m.travel_z.unwrap().0 + 508.0).abs() < 1e-9);
 }
 
 /// The travel keys' own grammar: two numbers, min strictly below max, and
@@ -9856,8 +9902,8 @@ fn test_changer_counts_distinct_tools_not_runs() {
     let main_src = fs::read_to_string("floor_travel.cam/main.part").expect("failed to read main.part");
     let crowded = main_src
         .replace(
-            "tool T5 Endmill(dia=10.0)",
-            "tool T5 Endmill(dia=10.0)\ntool T6 Endmill(dia=6.0)",
+            "tool T5 Endmill(dia=10.0, gauge_len=120.0)",
+            "tool T5 Endmill(dia=10.0, gauge_len=120.0)\ntool T6 Endmill(dia=6.0, gauge_len=120.0)",
         )
         .replace(
             "run End(tool=T5, surface=TopFace, stepover=6.0)",

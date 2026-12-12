@@ -349,6 +349,16 @@ case says so by name; it never hands back a clean bill.
 from the moves (the walk), and before any path exists (immersion). None of
 them sets a feed or picks a pattern.
 
+**Z travel is checked from a declared tool length (2026-12-11).** The
+machine file takes `travel_z <min> <max>`, the span of the spindle's gauge
+line. The part's `datum` takes an optional `z=`, the gauge line's machine Z
+with the tip at work Z zero, less the tool's length. A tool takes
+`gauge_len=`, tip to gauge line. The check adds the three to each op's
+lowest Z and to `clearance_z`. A tool with no `gauge_len` is declined by
+name; a datum with no `z` makes no claim. This replaces the 2026 ruling
+that refused both keys because no tool length was declarable. No G-code
+changes.
+
 ## Import
 
 **STEP goes through the Python sidecar.** It writes a versioned `report.json`

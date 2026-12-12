@@ -1,11 +1,13 @@
 # The declared machine for floor_travel.cam — a VMC's spec-sheet travels
 # (Phase 15 slice 1, DECISIONS.md "Phase 15 opens: the envelope DRAFT…").
 # The spans are MACHINE coordinates, min then max, in this file's own units;
-# they claim nothing until the part declares its datum. There is no travel_z
-# on purpose — the key rejects by name (fork 1's Z ruling).
+# they claim nothing until the part declares its datum. travel_z is the
+# span of the spindle's gauge line; it is checked for a tool that declares
+# its gauge_len, on a part whose datum has a z.
 name generic-vmc-30
 travel_x -762 0
 travel_y -406 0
+travel_z -508 0
 spindle_max 12000
 # Rapid traverse per axis, mm/min — time inputs for --time-report, never
 # limits (Phase 16 slice 1). Omit them and the report declines the rapid

@@ -1098,6 +1098,15 @@ One page. What is built, what is next, and the debts we know about.
     `--check` is where it was (post_field, the longest program at 8,835
     lines, 0.58 s; disc_ribs 0.56 s). `tests/rapid_tests.rs`.
 
+    Slice B3 (2026-12-11): Z travel. The user ruled the tool's length
+    lives on the tool: `gauge_len=`, tip to the spindle's gauge line. The
+    machine file takes `travel_z`, the part's `datum` an optional `z=`,
+    and the travel check places each op's lowest Z and `clearance_z` on
+    the machine's axis from the three (`DECISIONS.md`, "Z travel is
+    checked…"). `floor_travel.cam` declares all three and is silent; its
+    golden did not move. Also ruled the same day: lines behind the stock
+    stay dimmed by default, and a Play key and a playback speed wait.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which

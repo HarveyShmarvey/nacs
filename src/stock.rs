@@ -4564,10 +4564,13 @@ pub fn reach_findings(p: &Part, emissions: &[crate::gcode::OpEmission]) -> Vec<c
 pub fn envelope_findings(p: &Part, emissions: &[crate::gcode::OpEmission]) -> Vec<crate::parse::Finding> {
     let mut findings = Vec::new();
     let Some(machine) = p.machine.as_ref() else { return findings };
-    if machine.travel_x.is_none() && machine.travel_y.is_none() {
+    if machine.travel_x.is_none() && machine.travel_y.is_none() && machine.travel_z.is_none() {
         return findings;
     }
     let Some((dx, dy)) = p.datum else { return findings };
+    // Z is checked where both its homes speak too: the span and the
+    // datum's z. The third number is the tool's own.
+    let z_claim = machine.travel_z.zip(p.datum_z);
 
     for em in emissions {
         let Some(op) = p.operations.get(em.op_idx) else { continue };
@@ -4581,10 +4584,24 @@ pub fn envelope_findings(p: &Part, emissions: &[crate::gcode::OpEmission]) -> Ve
         // Worst crossing per axis over the op's moves: (overshoot, machine
         // coordinate, the work-frame position it happened at).
         let mut worst: [Option<(f64, f64, [f64; 3])>; 2] = [None, None];
+        let gauge = p.tools.get(&op.tool_num).and_then(|t| t.gauge_len);
+        // The op's lowest and highest Z. The highest is at least
+        // clearance_z, where every op is retracted to.
+        let mut z_span: Option<([f64; 3], [f64; 3])> = None;
         let mut m = crate::gcode::Motion { rapid: false, x: None, y: None, z: None, f: None };
         for line in crate::gcode::resolved_moves(em) {
             if !crate::gcode::apply_move(line, &mut m) {
                 continue;
+            }
+            if let Some(z) = m.z {
+                let at = [m.x.unwrap_or(0.0), m.y.unwrap_or(0.0), z];
+                let (lo, hi) = z_span.get_or_insert((at, at));
+                if z < lo[2] {
+                    *lo = at;
+                }
+                if z > hi[2] {
+                    *hi = at;
+                }
             }
             for (i, (val, datum)) in [(m.x, dx), (m.y, dy)].into_iter().enumerate() {
                 let Some(v) = val else { continue };
@@ -4618,6 +4635,41 @@ pub fn envelope_findings(p: &Part, emissions: &[crate::gcode::OpEmission]) -> Ve
                     format!(
                         "T{} drives {} to {:.3} in machine coordinates ({:.3} in the program + the datum's {:.3}) on '{}' — {:.3}mm past the declared {} {:.3} .. {:.3}. A travel span is the axis's own fact: no comp mode or body geometry moves it. Shift the setup (the datum), shrink the path, or correct the span if the sheet was misread",
                         op.tool_num, axis, mc, mc - datum, datum, about, over, key, span.0, span.1
+                    ),
+                )
+                .with_place(at),
+            );
+        }
+        let (Some(((lo, hi), dz)), Some((low, mut high))) = (z_claim, z_span) else { continue };
+        let Some(g) = gauge else {
+            findings.push(crate::parse::Finding::op(
+                crate::parse::FindingFamily::Decline,
+                em.op_idx,
+                &about,
+                format!(
+                    "the Z travel check declined on '{}': T{} declares no gauge_len, the length from its tip to the spindle's gauge line, so its moves cannot be placed on the machine's Z. Add gauge_len= to the tool",
+                    about, op.tool_num
+                ),
+            ).declining(crate::parse::FindingFamily::Envelope));
+            continue;
+        };
+        if p.global_clearance_z > high[2] {
+            high[2] = p.global_clearance_z;
+        }
+        for (at, over) in [(low, lo - (low[2] + dz + g)), (high, (high[2] + dz + g) - hi)] {
+            if over <= EPS {
+                continue;
+            }
+            let mc = at[2] + dz + g;
+            findings.push(
+                crate::parse::Finding::op(
+                    crate::parse::FindingFamily::Envelope,
+                    em.op_idx,
+                    &about,
+                    format!(
+                        "T{} drives Z to {:.3} in machine coordinates ({:.3} in the program + the datum's {:.3} + the tool's gauge_len {:.3}) on '{}' — {:.3}mm past the declared travel_z {:.3} .. {:.3}. {}",
+                        op.tool_num, mc, at[2], dz, g, about, over, lo, hi,
+                        if mc > hi { "The tool is too long to lift this high: hold it shorter, lower clearance_z, or lower the setup" } else { "The tool is too short to reach this deep: hold it longer or raise the setup" }
                     ),
                 )
                 .with_place(at),
@@ -4980,7 +5032,7 @@ mod tests {
 
     // The same Part with `feature` in place of the torus.
     fn cap_part(name: &str, feature: Feature) -> Part {
-        let mut p = funnel_part(Tool { num: 10, name: "Ballmill".into(), dia: 6.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+        let mut p = funnel_part(Tool { num: 10, name: "Ballmill".into(), dia: 6.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
         p.features.clear();
         p.features.insert(name.into(), feature);
         p.operations[0].feature_name = name.into();
@@ -4993,7 +5045,7 @@ mod tests {
         // machining it puts the tool inside the middle column, so the hole is
         // a place the geometry forces it and gets its own probe. Integration
         // tests cannot see this (the outer rim reports first), so it is pinned here.
-        let tool = Tool { num: 10, name: "Ballmill".into(), dia: 6.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None };
+        let tool = Tool { num: 10, name: "Ballmill".into(), dia: 6.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None };
 
         let p = cap_part("Ring", Feature::Torus { major_dia: 50.0, minor_dia: 8.0, x: 50.0, y: 40.0, z: -4.0 });
         let torus = probes(&p, &p.operations[0], &tool);

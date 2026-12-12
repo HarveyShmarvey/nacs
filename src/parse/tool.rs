@@ -90,6 +90,11 @@ pub struct Tool {
     /// slice 0; slice 1 gave it its first geometric consumer (the holder rungs
     /// seat on it). The reach check is still a later thread (fork 4c).
     pub stickout: Option<f64>,
+    /// From the tip to the spindle's gauge line, mm: the length the
+    /// controller's H register holds for this tool. With the machine's
+    /// `travel_z` and the part's `datum z=` it places every Z move on the
+    /// machine's own axis (`stock::envelope_findings`).
+    pub gauge_len: Option<f64>,
     /// The holder, as PROVENANCE — a label for humans and future libraries,
     /// never resolved to geometry (fork 2A: a catalog record silently
     /// load-bearing for a hard error is the stale-derived-value bug one file
@@ -1142,6 +1147,7 @@ pub(super) fn check_body(tool: &Tool, lineno: usize) -> Result<(), String> {
         ("neck_dia", tool.neck_dia),
         ("neck_len", tool.neck_len),
         ("stickout", tool.stickout),
+        ("gauge_len", tool.gauge_len),
         ("holder_nose_dia", tool.holder_nose_dia),
         ("holder_nose_len", tool.holder_nose_len),
         ("holder_body_dia", tool.holder_body_dia),
@@ -1150,6 +1156,15 @@ pub(super) fn check_body(tool: &Tool, lineno: usize) -> Result<(), String> {
             if v <= 0.0 {
                 return Err(at(format!("{name} ({v:.3}mm) must be positive")));
             }
+        }
+    }
+    // The gauge line is above everything the tool is: the tip is this far
+    // below it, and the tool leaves the holder before then.
+    if let (Some(g), Some(so)) = (tool.gauge_len, tool.stickout) {
+        if g < so {
+            return Err(at(format!(
+                "gauge_len ({g:.3}mm) is shorter than stickout ({so:.3}mm) — the gauge line is at the spindle, above where the tool leaves the holder"
+            )));
         }
     }
     if tool.name == "TSlotCutter" {

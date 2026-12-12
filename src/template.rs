@@ -401,12 +401,13 @@ const fn text(name: &'static str, kind: &'static str) -> Key {
 }
 
 /// The body ladder every kind may carry (K2), in the corpus's order.
-const BODY: [Key; 11] = [
+const BODY: [Key; 12] = [
     opt("flute_len"),
     opt("shank_dia"),
     opt("neck_dia"),
     opt("neck_len"),
     opt("stickout"),
+    opt("gauge_len"),
     count("flute_count"),
     text("holder", "a label"),
     opt("holder_nose_dia"),
