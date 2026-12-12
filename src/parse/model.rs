@@ -1700,83 +1700,87 @@ impl Stock {
 /// a horizontal one, which a section-between-heights `Removal` cannot hold:
 /// there the removals stay in the earlier frame and a point is turned back
 /// to ask them (`stock::TurnedAir`).
+/// One rotation about the origin, which is all an `up=` word is. `rows` is
+/// the matrix: row i gives coordinate i of the turned point. The six words
+/// are six rows of `UP_WORDS`; nothing else in the engine knows them apart,
+/// except that no turn and the turn over get the closed-form path named
+/// above (`keeps_columns`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum UpAxis {
-    ZPlus,
-    ZMinus,
-    XPlus,
-    XMinus,
-    YPlus,
-    YMinus,
+pub struct Turn {
+    word: &'static str,
+    says: &'static str,
+    rows: [[f64; 3]; 3],
 }
 
-impl UpAxis {
-    pub fn from_word(word: &str) -> Result<UpAxis, String> {
-        match word {
-            "z+" => Ok(UpAxis::ZPlus),
-            "z-" => Ok(UpAxis::ZMinus),
-            "x+" => Ok(UpAxis::XPlus),
-            "x-" => Ok(UpAxis::XMinus),
-            "y+" => Ok(UpAxis::YPlus),
-            "y-" => Ok(UpAxis::YMinus),
-            _ => Err(format!("up={word} is not an axis word — the sidecar's own: z+, z-, x+, x-, y+, y-")),
-        }
+/// The word, the turn in words for a sentence, and the rotation.
+const UP_WORDS: [(&str, &str, [[f64; 3]; 3]); 6] = [
+    ("z+", "the same side up (no turn)", [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+    ("z-", "turned over (y → −y, z → −z)", [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]]),
+    ("x+", "on its side, x up (x → z, z → −x)", [[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]),
+    ("x-", "on its side, −x up (x → −z, z → x)", [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]),
+    ("y+", "on its side, y up (y → z, z → −y)", [[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]),
+    ("y-", "on its side, −y up (y → −z, z → y)", [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]),
+];
+
+/// One coordinate of a turned point. A zero entry adds nothing rather than
+/// a zero, so a turn onto an axis copies or negates a coordinate exactly:
+/// no −0 where there was 0, and no 0 × ∞.
+fn dot_nonzero(row: [f64; 3], q: [f64; 3]) -> f64 {
+    let mut terms = (0..3).filter(|&j| row[j] != 0.0).map(|j| row[j] * q[j]);
+    let first = terms.next().unwrap_or(0.0);
+    terms.fold(first, |a, t| a + t)
+}
+
+impl Turn {
+    pub fn from_word(word: &str) -> Result<Turn, String> {
+        UP_WORDS
+            .iter()
+            .find(|(w, _, _)| *w == word)
+            .map(|&(word, says, rows)| Turn { word, says, rows })
+            .ok_or_else(|| format!("up={word} is not an axis word — the sidecar's own: z+, z-, x+, x-, y+, y-"))
     }
 
+    /// The word as written.
     pub fn word(self) -> &'static str {
-        match self {
-            UpAxis::ZPlus => "z+",
-            UpAxis::ZMinus => "z-",
-            UpAxis::XPlus => "x+",
-            UpAxis::XMinus => "x-",
-            UpAxis::YPlus => "y+",
-            UpAxis::YMinus => "y-",
-        }
+        self.word
     }
 
-    /// The part on its side: one of the four turns by 90°.
-    pub fn quarter(self) -> bool {
-        !matches!(self, UpAxis::ZPlus | UpAxis::ZMinus)
+    /// No turn: a second program on the same side.
+    pub fn is_same(self) -> bool {
+        self.rows == UP_WORDS[0].2
+    }
+
+    /// The part turned over, 180° about X.
+    pub fn is_over(self) -> bool {
+        self.rows == UP_WORDS[1].2
+    }
+
+    /// No turn or the turn over: the two that leave a vertical column
+    /// vertical, so a removal between two heights can be restated here.
+    /// Any other turn lays it over and points are turned back instead.
+    pub fn keeps_columns(self) -> bool {
+        self.is_same() || self.is_over()
     }
 
     /// A point of the earlier program, turned into this one's directions
     /// (before `at` moves it): the sidecar's `UP_ROTATIONS`, each a turn
     /// about the origin that carries the named axis onto +Z.
     pub fn turn(self, q: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = q;
-        match self {
-            UpAxis::ZPlus => [x, y, z],
-            UpAxis::ZMinus => [x, -y, -z],
-            UpAxis::YPlus => [x, -z, y],
-            UpAxis::YMinus => [x, z, -y],
-            UpAxis::XPlus => [-z, y, x],
-            UpAxis::XMinus => [z, y, -x],
-        }
+        let m = self.rows;
+        [dot_nonzero(m[0], q), dot_nonzero(m[1], q), dot_nonzero(m[2], q)]
     }
 
-    /// `turn` undone: a point of this program in the earlier one's directions.
+    /// `turn` undone: a point of this program in the earlier one's
+    /// directions. A rotation is undone by its transpose.
     pub fn turn_back(self, q: [f64; 3]) -> [f64; 3] {
-        let [x, y, z] = q;
-        match self {
-            UpAxis::ZPlus => [x, y, z],
-            UpAxis::ZMinus => [x, -y, -z],
-            UpAxis::YPlus => [x, z, -y],
-            UpAxis::YMinus => [x, -z, y],
-            UpAxis::XPlus => [z, y, -x],
-            UpAxis::XMinus => [-z, y, x],
-        }
+        let m = self.rows;
+        let col = |j: usize| [m[0][j], m[1][j], m[2][j]];
+        [dot_nonzero(col(0), q), dot_nonzero(col(1), q), dot_nonzero(col(2), q)]
     }
 
     /// The turn in words, for a sentence.
     pub fn says(self) -> &'static str {
-        match self {
-            UpAxis::ZPlus => "the same side up (no turn)",
-            UpAxis::ZMinus => "turned over (y → −y, z → −z)",
-            UpAxis::YPlus => "on its side, y up (y → z, z → −y)",
-            UpAxis::YMinus => "on its side, −y up (y → −z, z → y)",
-            UpAxis::XPlus => "on its side, x up (x → z, z → −x)",
-            UpAxis::XMinus => "on its side, −x up (x → −z, z → x)",
-        }
+        self.says
     }
 }
 
@@ -1796,7 +1800,7 @@ pub struct GivenFrom {
     /// Where it was found — as written first, then against this project's
     /// directory, the `.spline` and `.patch` rule.
     pub resolved: std::path::PathBuf,
-    pub up: UpAxis,
+    pub up: Turn,
     /// Where the earlier program's zero sits in this program's frame once
     /// the part is turned, `at=x,y,z`: a point there is turned as `up` says
     /// and then moved by this. Zeros when the word is not written, which is

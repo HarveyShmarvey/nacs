@@ -1070,6 +1070,15 @@ One page. What is built, what is next, and the debts we know about.
     `schedule`, which the MCP has served since item 1's slice 10, and
     counts eight tools.
 
+    Slice B4 (2026-12-11): one rotation type. The six `up=` words were an
+    enum with a hand-written case per word in each of four functions;
+    they are now six rows of one table, each a rotation matrix
+    (`parse::Turn`), and a point is turned by the matrix and turned back
+    by its transpose. No turn and the turn over are still told apart,
+    because only those two restate an earlier cut in closed form. No
+    golden moved and no sentence changed; phase C's slice 1 adds a way
+    to make a `Turn` that is not one of the six.
+
     Slice B2 (2026-12-11): the cut against the model. With the Model and
     Stock simulation layers both on, the stock's surface is measured
     against `model.stl` and drawn in three colours: the stock's own where
