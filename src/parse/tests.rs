@@ -1059,6 +1059,7 @@ fn a_profile_tools_declared_shank_replaces_the_max_guess() {
         flute_len: None,
         shank_dia,
         stickout: None,
+        gauge_len: None,
         holder: None,
         holder_nose_dia: None,
         holder_nose_len: None,
@@ -1855,7 +1856,7 @@ fn test_form_tool_dia_is_clearance_so_derive_refuses() {
     // contents.
     let mut p = Part::default();
     p.stock.material = Some("6061".into());
-    p.tools.insert(7, Tool { num: 7, name: "ChamferMill".into(), dia: 12.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
+    p.tools.insert(7, Tool { num: 7, name: "ChamferMill".into(), dia: 12.0, profile: None, rounder: None, chamfer: None, flute_len: None, shank_dia: None, neck_dia: None, neck_len: None, stickout: None, gauge_len: None, holder: None, holder_nose_dia: None, holder_nose_len: None, holder_body_dia: None, flute_count: None, cut_bottom: None, cut_top: None, coolant: None });
     p.operations.push(Operation {
         op_type: OpType::Form,
         tool_num: 7,

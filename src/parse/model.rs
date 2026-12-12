@@ -1161,12 +1161,12 @@ pub struct Machine {
     /// controller's inches, converted here at the machine-file parse — the
     /// same one-boundary rule as every other length.
     pub travel_x: Option<(f64, f64)>,
-    /// The Y span — `travel_y <min> <max>`, `travel_x`'s twin. There is
-    /// deliberately no `travel_z`: the machine-frame Z of a comp'd move
-    /// rides the controller's H register VALUE, a length this project does
-    /// not model, so the key rejects by name rather than checking a guess
-    /// (fork 1's Z ruling).
+    /// The Y span — `travel_y <min> <max>`, `travel_x`'s twin.
     pub travel_y: Option<(f64, f64)>,
+    /// The Z span — `travel_z <min> <max>`, of the spindle's gauge line.
+    /// Checked for a tool that declares its `gauge_len`, on a part whose
+    /// `datum` has a `z` (DECISIONS.md, 2026-12-11).
+    pub travel_z: Option<(f64, f64)>,
     /// The spindle's ceiling in RPM — `spindle_max <rpm>` (Phase 15 slice
     /// 2, fork 2's blessing: one line, not a curve — the power/torque
     /// table's one customer is the feeds engine, which is not built, and a
@@ -1210,6 +1210,7 @@ impl Default for Machine {
             extended_offsets: None,
             travel_x: None,
             travel_y: None,
+            travel_z: None,
             spindle_max: None,
             atc_pockets: None,
             rapid_x: None,
@@ -1939,9 +1940,13 @@ pub struct Part {
     /// `G52` stay rejected, and nothing about emission changes — this is
     /// the fixture declaration's precedent, setup geometry declared where
     /// the checks can see it. `None` = no claim, and the travel check that
-    /// needs it declines by name rather than guessing. No z on purpose —
-    /// fork 1's Z ruling; internal mm like every parsed length.
+    /// needs it declines by name rather than guessing. Internal mm like
+    /// every parsed length.
     pub datum: Option<(f64, f64)>,
+    /// The `datum` line's `z=`: the machine Z of the spindle's gauge line
+    /// when a tool's tip, its `gauge_len` below, is at work Z zero. It is
+    /// the register's Z where the H registers hold whole tool lengths.
+    pub datum_z: Option<f64>,
     /// Every file this project was read from, in the order they were
     /// opened: the part file(s) first, then each external the parse
     /// resolved (a machine file, a feeds table, a tool profile). The window
@@ -2004,6 +2009,7 @@ impl Default for Part {
             work_offset: None,
             also_at: Vec::new(),
             datum: None,
+            datum_z: None,
             sources: Vec::new(),
             op_lines: Vec::new(),
             op_texts: Vec::new(),

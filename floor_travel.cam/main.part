@@ -20,9 +20,13 @@ stock Box(w=120, l=80, h=20, x=0, y=0, z=0)
 
 # The setup sheet's number, made declarable: the machine coordinates of the
 # work XY zero. Declaring is not setting — nothing about emission changes.
-datum x=-500.0 y=-200.0
+# z is the machine Z of the spindle's gauge line when a tool's tip is at
+# work Z zero, less that tool's length: the register's Z where the H
+# registers hold whole tool lengths.
+datum x=-500.0 y=-200.0 z=-300.0
 
-tool T5 Endmill(dia=10.0)
+# gauge_len is from the tip to the gauge line: what the H register holds.
+tool T5 Endmill(dia=10.0, gauge_len=120.0)
 
 feature TopFace Plane(z=-0.5)
 

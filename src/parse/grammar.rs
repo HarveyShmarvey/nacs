@@ -174,12 +174,12 @@ pub const TOOL_KINDS: [&str; 7] = ["Endmill", "Ballmill", "Drill", "TSlotCutter"
 /// keys and the body ladder (K2 slice 0, DECISIONS.md → "K2, the tool
 /// body"). Keys of the WRONG tool family pass this list so the
 /// cross-errors in the tool arm can name the family instead.
-pub const TOOL_KEYS: [&str; 27] = [
+pub const TOOL_KEYS: [&str; 28] = [
     "dia", "profile", "source",
     "radius", "effective_dia", "gauge_z", "pilot",
     "radius_error", "trail_wall", "trail_face",
     "angle", "angle_error", "gauge_dia", "tip_dia",
-    "flute_len", "shank_dia", "neck_dia", "neck_len", "stickout", "flute_count",
+    "flute_len", "shank_dia", "neck_dia", "neck_len", "stickout", "gauge_len", "flute_count",
     "holder", "holder_nose_dia", "holder_nose_len", "holder_body_dia",
     "cut_bottom", "cut_top", "coolant",
 ];
@@ -682,6 +682,9 @@ pub(super) fn convert_to_mm(p: &mut Part) {
         *dx *= s;
         *dy *= s;
     }
+    if let Some(ref mut dz) = p.datum_z {
+        *dz *= s;
+    }
     p.stock.w *= s;
     p.stock.l *= s;
     p.stock.h *= s;
@@ -708,6 +711,7 @@ pub(super) fn convert_to_mm(p: &mut Part) {
         if let Some(ref mut nd) = tool.neck_dia { *nd *= s; }
         if let Some(ref mut nl) = tool.neck_len { *nl *= s; }
         if let Some(ref mut so) = tool.stickout { *so *= s; }
+        if let Some(ref mut g) = tool.gauge_len { *g *= s; }
         if let Some(ref mut nd) = tool.holder_nose_dia { *nd *= s; }
         if let Some(ref mut nl) = tool.holder_nose_len { *nl *= s; }
         if let Some(ref mut bd) = tool.holder_body_dia { *bd *= s; }
@@ -1100,6 +1104,7 @@ fn parse_tool_statement(p: &mut Part, rest: &str, raw: &str, lineno: usize, base
     let neck_dia = get_num_opt(&map, "neck_dia", lineno)?;
     let neck_len = get_num_opt(&map, "neck_len", lineno)?;
     let stickout = get_num_opt(&map, "stickout", lineno)?;
+    let gauge_len = get_num_opt(&map, "gauge_len", lineno)?;
     // The holder label (slice 1, fork 2A): provenance for humans
     // and future libraries, never resolved to geometry — so it is
     // stored as text and nothing numeric is derived from it.
@@ -1166,6 +1171,7 @@ fn parse_tool_statement(p: &mut Part, rest: &str, raw: &str, lineno: usize, base
         neck_dia,
         neck_len,
         stickout,
+        gauge_len,
         holder,
         holder_nose_dia,
         holder_nose_len,
@@ -2097,28 +2103,29 @@ pub fn parse_into(src: &str, p: &mut Part, base_dir: Option<&std::path::Path>) -
             // of the work XY zero. Declaring is not SETTING — the G92/G10/
             // G52 rejections above stand, nothing new is emitted, and the
             // travel check is the one reader. One per program, like the one
-            // register it locates; no z, by fork 1's Z ruling.
+            // register it locates. `z=` is optional: the gauge line's
+            // machine Z at work Z zero, read only by the Z travel check.
             "datum" => {
                 if p.datum.is_some() {
                     return Err(format!("line {}: duplicate 'datum' line — the program's one register points one place", lineno + 1));
                 }
-                let (mut x, mut y): (Option<f64>, Option<f64>) = (None, None);
+                let (mut x, mut y, mut z): (Option<f64>, Option<f64>, Option<f64>) = (None, None, None);
                 for tok in rest.split_whitespace() {
                     if let Some(v) = tok.strip_prefix("x=") {
                         x = Some(v.parse().map_err(|_| format!("line {}: datum x '{}' is not a number", lineno + 1, v))?);
                     } else if let Some(v) = tok.strip_prefix("y=") {
                         y = Some(v.parse().map_err(|_| format!("line {}: datum y '{}' is not a number", lineno + 1, v))?);
-                    } else if tok.starts_with("z=") {
-                        return Err(format!(
-                            "line {}: datum takes no z — the machine-frame Z of an emitted move rides the controller's H VALUE, a length this project does not model, so a declared z would feed no check (DECISIONS.md → 'Phase 15 opens: the envelope DRAFT…')",
-                            lineno + 1
-                        ));
+                    } else if let Some(v) = tok.strip_prefix("z=") {
+                        z = Some(v.parse().map_err(|_| format!("line {}: datum z '{}' is not a number", lineno + 1, v))?);
                     } else {
-                        return Err(format!("line {}: unknown datum field '{}' — datum takes x= and y=, the machine coordinates of the work XY zero", lineno + 1, tok));
+                        return Err(format!("line {}: unknown datum field '{}' — datum takes x= and y=, the machine coordinates of the work XY zero, and z=, the machine Z of the spindle's gauge line when a tool's tip is its gauge_len below it at work Z zero", lineno + 1, tok));
                     }
                 }
                 match (x, y) {
-                    (Some(x), Some(y)) => p.datum = Some((x, y)),
+                    (Some(x), Some(y)) => {
+                        p.datum = Some((x, y));
+                        p.datum_z = z;
+                    }
                     _ => {
                         return Err(format!(
                             "line {}: datum needs both axes, e.g. `datum x=-500.0 y=-200.0` — the machine coordinates of the work XY zero, off the operator's setup sheet",
@@ -2613,6 +2620,7 @@ pub fn parse_machine(src: &str) -> Result<Machine, String> {
     // inches, and the file may declare `units` on any line.
     let mut declared_travel_x: Option<(f64, f64)> = None;
     let mut declared_travel_y: Option<(f64, f64)> = None;
+    let mut declared_travel_z: Option<(f64, f64)> = None;
     // Rapid rates are lengths-per-minute, so they resolve with the spans.
     let mut declared_rapid: [Option<f64>; 3] = [None, None, None];
     for (lineno, raw) in src.lines().enumerate() {
@@ -2663,6 +2671,10 @@ pub fn parse_machine(src: &str) -> Result<Machine, String> {
             // part also declares its `datum` — a span alone claims nothing.
             "travel_x" => declared_travel_x = Some(parse_travel_span("travel_x", rest, lineno)?),
             "travel_y" => declared_travel_y = Some(parse_travel_span("travel_y", rest, lineno)?),
+            // The Z span is the gauge line's, as the controller's position
+            // page reads it. It is checked once the part's datum has a z
+            // and the tool a gauge_len (DECISIONS.md, 2026-12-11).
+            "travel_z" => declared_travel_z = Some(parse_travel_span("travel_z", rest, lineno)?),
             // The spindle ceiling (Phase 15 slice 2, fork 2): one RPM, the
             // fastest this spindle turns. An RPM never converts (the
             // `spindle_word` rule), so unlike the spans it resolves at the
@@ -2703,18 +2715,6 @@ pub fn parse_machine(src: &str) -> Result<Machine, String> {
                 }
                 let slot = match keyword { "rapid_x" => 0, "rapid_y" => 1, _ => 2 };
                 declared_rapid[slot] = Some(rate);
-            }
-            // Declined by name, not silently unknown (fork 1's Z ruling):
-            // the machine-frame Z of a comp'd move rides the H register's
-            // VALUE — the tool's gauge length — which this project models as
-            // a register number, never as millimetres, so a Z span would be
-            // checked against a guess. The revisit trigger is a declarable
-            // gauge length on the assembly records.
-            "travel_z" => {
-                return Err(format!(
-                    "line {}: travel_z is declined by name — with G43 H active the machine-frame Z of an emitted move rides the controller's H VALUE, a length this project does not model, so a Z span would gauge a guess. X and Y are the checkable axes today (DECISIONS.md → 'Phase 15 opens: the envelope DRAFT…')",
-                    lineno + 1
-                ));
             }
             // The coolant menu (DECISIONS.md → "coolant as a modeled
             // setting…", fork 3A as amended): eight optional named keys,
@@ -2830,6 +2830,7 @@ pub fn parse_machine(src: &str) -> Result<Machine, String> {
     };
     m.travel_x = declared_travel_x.map(|(lo, hi)| (lo * travel_scale, hi * travel_scale));
     m.travel_y = declared_travel_y.map(|(lo, hi)| (lo * travel_scale, hi * travel_scale));
+    m.travel_z = declared_travel_z.map(|(lo, hi)| (lo * travel_scale, hi * travel_scale));
     m.rapid_x = declared_rapid[0].map(|r| r * travel_scale);
     m.rapid_y = declared_rapid[1].map(|r| r * travel_scale);
     m.rapid_z = declared_rapid[2].map(|r| r * travel_scale);
