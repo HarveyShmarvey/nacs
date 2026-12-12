@@ -5,12 +5,17 @@ each slice's story; this file holds only status: what is done, what is being
 worked, what is stuck, what is next.
 
 **Every session, cloud or local, human or agent:** read this before starting
-work on item 10. When you start something, move its row to In progress and
-say who and when. When you land something, move it to Done with the PR. Do
-it in the same PR as the work. If this file and `main` disagree, `main` is
-right and this file is a bug: fix it first.
+work on item 10. When you land something, move it to Done with the PR, in
+the same PR as the work. When you stop with something left over that you
+could not do from where you are (a cloud session cannot open the window or
+read a file on the user's disk; nobody but the user can run a real GPU),
+write it under Blocked and say who can clear it. If this file and `main`
+disagree, `main` is right and this file is a bug: fix it first.
 
-Last checked against `main` at `7694927` on 2026-12-12. CI was green there on
+A plan or a status that lives only in a chat is lost to the next session.
+The plan is `ROADMAP.md` item 10; the status is here; both change by PR.
+
+Last checked against `main` at `2e9ad85` on 2026-12-12. CI was green there on
 Linux and Windows.
 
 ## At a glance
@@ -24,17 +29,17 @@ Linux and Windows.
 
 ## Blocked
 
-| What | Blocked by | Since |
-|---|---|---|
-| **Phase A sign-off.** Step the ribbed disc's front program in the shaded view on a real GPU, record the frame times, change ROADMAP item 10's "phase A open". Steps are under "The phase A gate" below. | The user tried on 2026-12-12 and chose to import the ribbed disc's model first; the import was refused (next row). No real-GPU result is recorded yet. | 2026-12-11 |
-| **Ribbed disc model.** Import the ribbed disc so it has a `model.stl`. Phase B's closing picture needs it, and the Model layer in the phase A gate needs it. | The window refused to write: `Not written — 'F2_Pocket' straddles 'F1_Boss''s wall — a feature is inside another's footprint (an island, or a hole) or outside it; neither has a meaning in this vocabulary`. The sentence is `stock::straddle_sentence` (`src/stock.rs`). Cause not yet known; being looked into separately. | 2026-12-12 |
-| **Phase B closing picture.** `nacs --against-model` and the three-colour shot on the ribbed disc, in place of the stepped disc. | The row above. | 2026-12-12 |
+| What | Blocked by | Who clears it | Since |
+|---|---|---|---|
+| **Ribbed disc model.** Import the user's ribbed disc with its allowance and Accept, so the project has a `model.stl`. | The window refused on 2026-12-12: `'F2_Pocket' straddles 'F1_Boss''s wall`. The cause was the importer drawing a pocket's open round edge short of the blank; fixed in [#61](https://github.com/HarveyShmarvey/nacs/pull/61) and shown on a fixture. Not yet tried on the real model, which is on the user's disk only. | The user, or a local session given the model's path | 2026-12-12 |
+| **Phase A sign-off.** Step the ribbed disc's front program in the shaded view on a real GPU, record the frame times, change ROADMAP item 10's "phase A open". Steps are under "The phase A gate" below. | The row above, by the user's choice: they want the model in the picture first. No real-GPU result is recorded yet. | The user | 2026-12-11 |
+| **Phase B closing picture.** `nacs --against-model` and the three-colour shot on the ribbed disc, in place of the stepped disc. | The first row. | A local session, once the model imports | 2026-12-12 |
 
 ## In progress
 
-| What | Who | Started |
-|---|---|---|
-| Find out why the ribbed disc import is refused, and whether the fix is in the code or the model. | Cloud session | 2026-12-12 |
+Not kept here, because a row would only be true after its PR merged. Work
+in progress is the open pull requests: `gh pr list`. A session prints them
+when it starts (`.claude/session-start.sh`).
 
 ## Next
 
