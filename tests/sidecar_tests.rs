@@ -295,6 +295,54 @@ fn test_the_allowance_grows_the_blank_places_the_top_bores_and_proposes_the_rim(
     let _ = fs::remove_dir_all(&outdir);
 }
 
+/// A pocket open along the rim is drawn past the BLANK (the user's ribbed
+/// disc, 2026-12-12). With an allowance the rim is a boss to bring to size
+/// and the blank stands outside it; an open edge drawn only past the rim
+/// crossed the boss's wall and stopped inside the stock, and the project of
+/// one import's own proposals refused: "'F5_Pocket' straddles 'F1_Boss''s
+/// wall". Past the blank it is a pocket that runs out of the blank and
+/// notches the boss, which the grammar means. Skips without the venv.
+#[test]
+fn test_a_pocket_open_on_the_rim_is_drawn_past_the_blank_the_allowance_grew() {
+    if !Path::new(VENV_PYTHON).exists() {
+        println!("Skipping sidecar open-rim test: sidecar/.venv not installed (see sidecar/README.md)");
+        return;
+    }
+    let outdir = std::env::temp_dir().join(format!("nacs_sidecar_open_rim_{}", std::process::id()));
+    let _ = fs::remove_dir_all(&outdir);
+    let import = |allowance: &str, sub: &str| {
+        let out = Command::new(VENV_PYTHON).args(["sidecar/import_step.py", "tests/fixtures/spoke_disc.step", "--allowance", allowance, "-o"]).arg(outdir.join(sub)).output().expect("failed to run the sidecar");
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        fs::read_to_string(outdir.join(sub).join("proposed.part")).unwrap()
+    };
+    let project = |stock: &str, proposed: &str| format!("units mm\nfeed 800\nplunge 300\nrapid_z 5\nclearance_z 25\nspindle 3000\n{stock}\ntool T5 Endmill(dia=10.0)\n{proposed}");
+    // The furthest any pocket point stands from the disc's axis.
+    let reach = |proposed: &str| {
+        proposed
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                let (x, y) = (w.next()?.parse::<f64>().ok()?, w.next()?.parse::<f64>().ok()?);
+                Some(x.hypot(y))
+            })
+            .fold(0.0, f64::max)
+    };
+    // Cut to size: two chord tolerances past the rim, as it always was.
+    let plain = import("0", "plain");
+    assert!(plain.contains("\nfeature F1_Boss CylinderBoss(dia=100.0, extent=20.0, x=0.0, y=0.0, z=0.0)\n"), "{plain}");
+    assert!((reach(&plain) - 50.02).abs() < 2e-3, "{}", reach(&plain));
+    parse::parse(&project("stock Cylinder(dia=100, h=20, x=0, y=0, z=20)", &plain)).expect("on a blank cut to size the proposals parse together");
+    // With the allowance: the same two tolerances past the blank's r 51.
+    let grown = import("1", "grown");
+    assert!((reach(&grown) - 51.02).abs() < 2e-3, "{}", reach(&grown));
+    parse::parse(&project("stock Cylinder(dia=102, h=21, x=0, y=0, z=21)", &grown)).expect("on the blank the allowance grew the proposals parse together");
+    // The engine's rule has not moved: the edge drawn short of the blank is
+    // still the straddle it refuses.
+    let err = parse::parse(&project("stock Cylinder(dia=102, h=21, x=0, y=0, z=21)", &plain)).err().expect("an edge that stops inside the stock straddles the rim");
+    assert!(err.to_string().contains("straddles 'F1_Boss''s wall"), "{err}");
+    let _ = fs::remove_dir_all(&outdir);
+}
+
 /// A second setup (slice 12): with `--given <project> --blank <words>` the
 /// stock proposal is the words as given — the earlier program's blank turned
 /// over, which the engine computes — with the `given from` line beside it,

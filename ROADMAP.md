@@ -1129,6 +1129,14 @@ One page. What is built, what is next, and the debts we know about.
     finished program while the window measures at its cursor, and the two
     then say different things without saying why.
 
+    The user's ribbed disc refused at Accept (2026-12-12): "'F2_Pocket'
+    straddles 'F1_Boss''s wall". Imported with an allowance, a pocket open
+    along the rim was drawn 0.02 past the rim and not past the blank, so
+    it crossed the rim boss's wall and stopped inside the stock. The
+    sidecar now draws a round open edge past the blank, as it already did
+    a straight one. No rule moved. Fixture `spoke_disc.step`. Phases A
+    and B stay open on the user's own model, which is not in the tree.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which
