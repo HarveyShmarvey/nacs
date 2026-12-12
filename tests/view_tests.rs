@@ -7657,3 +7657,37 @@ fn test_playback_walks_to_the_last_move_and_stays_on_it() {
     assert_eq!(view::play_advance(&g, n, 0, None, total + 5), end, "past the end it stops on the last move");
     assert_eq!(view::play_advance(&g, n, end.0, end.1, 3), end, "and stays");
 }
+
+/// ROADMAP item 10, slice B2: the stock measured against the model is the
+/// same whether it was built whole or stepped to, and a step measures only
+/// what it rebuilt (the numbers match, in less time than a whole measure).
+#[test]
+fn test_the_stock_against_the_model_is_the_same_stepped_or_whole() {
+    let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    let dir = std::env::temp_dir().join(format!("nacs-view-against-{}", std::process::id())).join("disc.cam");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = format!(
+        "units mm\nfeed 800\nplunge 300\nrapid_z 35\nclearance_z 55\nspindle 3000\ntool T5 Endmill(dia=10.0)\n{}{}run Clear(tool=T5, profile=F3_Pocket, stepover=4.0)\n",
+        read("tests/fixtures/disc_step.stock.golden.part"),
+        read("tests/fixtures/disc_step.proposed.golden.part"),
+    );
+    std::fs::write(dir.join("main.part"), main).unwrap();
+    let p = nacs::parse::load_project(dir.to_str().unwrap()).expect("the project parses");
+    let (_, em) = nacs::gcode::program_with_moves(&p).expect("the program emits");
+    let model = view::model_surface(std::path::Path::new("tests/fixtures/disc_step.model.stl")).unwrap();
+    let solid = model.solid.as_ref().unwrap();
+
+    let at = |prev: Option<&view::StockSurface>, block: usize| {
+        let s = view::stock_surface_step(prev, &p, &em, 1, Some(block), None).unwrap();
+        view::stock_against_model(s, prev, solid)
+    };
+    let first = at(None, 400);
+    let stepped = at(Some(&first), 420);
+    let whole = at(None, 420);
+    assert_eq!(stepped.against, whole.against, "a step measures what a whole build does");
+    assert_eq!(stepped.tris, whole.tris);
+    let a = whole.against.unwrap();
+    assert!(a.proud_mm2 > 100.0 && a.into_mm2 == 0.0, "part way through: stock still proud, nothing cut into: {a:?}");
+    assert!(a.proud_from <= a.into_from && a.into_from as usize == whole.tris.len());
+    let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+}
