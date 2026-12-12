@@ -1,7 +1,9 @@
 # nacs: agent guide
 
 Read this, then `README.md` (why the project exists), `DECISIONS.md` (what is
-settled), `ROADMAP.md` (what is next). `PRINCIPLES.md` says how a feature
+settled), `ROADMAP.md` (what is next). `PROJECT_BOARD.md` says where the
+work in hand stands (done, in progress, blocked, next): read it before you
+start and update it when you start or land work. `PRINCIPLES.md` says how a feature
 should behave for the person using it. `CHECKLIST.md` says which surfaces the
 engine handles today. `REFERENCE.md` is the grammar and the window's acts,
 generated from the code with `nacs --reference`.
@@ -126,8 +128,8 @@ diffable and hand-editable.
 
 **No telemetry, no network calls.**
 
-**Update `ROADMAP.md` and `CHECKLIST.md` in the same change** that lands the
-work.
+**Update `ROADMAP.md`, `CHECKLIST.md` and `PROJECT_BOARD.md` in the same
+change** that lands the work. Move a board row to In progress when you start.
 
 ## Glossary
 
