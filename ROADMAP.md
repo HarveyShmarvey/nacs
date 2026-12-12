@@ -1064,6 +1064,21 @@ One page. What is built, what is next, and the debts we know about.
     `plate-playing`. Phase A is open only on the user stepping the
     ribbed disc's front program in the shaded view.
 
+    Slice B5 (2026-12-11): stale docs. `CHECKLIST.md`'s `unrep` status
+    cited a decision `DECISIONS.md` no longer holds; it now points at
+    `TAXONOMY.md` and at phase D, which names those rows. `AGENT.md` lists
+    `schedule`, which the MCP has served since item 1's slice 10, and
+    counts eight tools.
+
+    Slice B4 (2026-12-11): one rotation type. The six `up=` words were an
+    enum with a hand-written case per word in each of four functions;
+    they are now six rows of one table, each a rotation matrix
+    (`parse::Turn`), and a point is turned by the matrix and turned back
+    by its transpose. No turn and the turn over are still told apart,
+    because only those two restate an earlier cut in closed form. No
+    golden moved and no sentence changed; phase C's slice 1 adds a way
+    to make a `Turn` that is not one of the six.
+
     Slice B1 (2026-12-11): the swept moves in the check pipeline. A rod
     cannot foul the field its own moves swept, so "the same check, read
     from the field" would never speak. What the path knows that the
