@@ -1098,6 +1098,21 @@ One page. What is built, what is next, and the debts we know about.
     `--check` is where it was (post_field, the longest program at 8,835
     lines, 0.58 s; disc_ribs 0.56 s). `tests/rapid_tests.rs`.
 
+    Slice B2 (2026-12-11): the cut against the model. With the Model and
+    Stock simulation layers both on, the stock's surface is measured
+    against `model.stl` and drawn in three colours: the stock's own where
+    it is on the model, the theme's `forgotten` where it stands proud,
+    `violated` where it is cut into it. The model itself is then not
+    drawn, since it would cover every cut into it. "On" is within one cell
+    of the field plus the facets' 0.1 mm. `nacs --against-model` prints
+    the same areas and furthest distances, and the layer's note in the
+    window says them. A cursor step measures only the pieces of surface it
+    rebuilt. The stepped disc: 2.9 s from the CLI, 824 mm² proud (the
+    bore and the boss its one Clear leaves), none cut into; a pocket the
+    model lacks reads 4 mm into it. Shots `disc-against-off`,
+    `disc-against-on`, `disc-against-gouge`. Not done: the ribbed disc
+    itself, whose model is not in the tree.
+
     Slice B3 (2026-12-11): Z travel. The user ruled the tool's length
     lives on the tool: `gauge_len=`, tip to the spindle's gauge line. The
     machine file takes `travel_z`, the part's `datum` an optional `z=`,
