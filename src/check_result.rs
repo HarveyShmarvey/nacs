@@ -42,6 +42,9 @@ pub fn check_result(part: &Part) -> CheckResult {
             findings.extend(stock::envelope_findings(part, &emitted_moves));
             findings.extend(fixture::fixture_findings(part, &emitted_moves));
             findings.extend(vox::body_foul_findings(part, &emitted_moves).into_iter().map(|f| f.declining(FindingFamily::FieldBodyFoul)));
+            // The entry restriction read from the swept field (item 10, slice
+            // B1): a rapid through stock no feed move has cut.
+            findings.extend(vox::rapid_findings(part, &emitted_moves).into_iter().map(|f| f.declining(FindingFamily::FieldBodyFoul)));
             // The walk's arm of the engagement family (Phase 38 slice 2):
             // an op that is mostly a slot, read from the moves it made.
             findings.extend(crate::engagement::slot_findings(part, &emitted_moves));

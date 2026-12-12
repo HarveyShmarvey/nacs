@@ -1079,6 +1079,25 @@ One page. What is built, what is next, and the debts we know about.
     golden moved and no sentence changed; phase C's slice 1 adds a way
     to make a `Turn` that is not one of the six.
 
+    Slice B1 (2026-12-11): the swept moves in the check pipeline. A rod
+    cannot foul the field its own moves swept, so "the same check, read
+    from the field" would never speak. What the path knows that the
+    declared model does not is which moves cut: a feed move removes what
+    it meets and a rapid removes nothing. `vox::rapid_findings` stands
+    the tool body along every rapid that is not straight up and asks
+    whether it meets stock no feed move before it has cut. It is in
+    `--check`, the plain run's warnings and the window's Problems, under
+    "Collision (simulated)"; advisory, like every sampled probe. Beside
+    the declared `check_moves`: both refuse a rapid into uncut stock or
+    across a wall, the swept one alone sees a rapid into a pocket before
+    it is cut (the declared model has no order), and a feed into uncut
+    stock stays the declared one's. They agree on every fixture: no
+    fixture rapids below its stock top except straight up, so none has
+    anything to find. No grid is built; the stamps near a rapid are asked
+    directly. Measured: 0.08 s for all 128 fixtures together, so
+    `--check` is where it was (post_field, the longest program at 8,835
+    lines, 0.58 s; disc_ribs 0.56 s). `tests/rapid_tests.rs`.
+
     Slice B2 (2026-12-11): the cut against the model. With the Model and
     Stock simulation layers both on, the stock's surface is measured
     against `model.stl` and drawn in three colours: the stock's own where

@@ -904,11 +904,39 @@ impl VoxField {
         through: Option<usize>,
         cell: Option<f64>,
     ) -> Result<(VoxField, Dirty), String> {
+        let (mut field, _) = Self::assemble(p, emissions, op_idx, through, cell, false)?;
+        let stamps = field.stamps.as_deref().unwrap_or(&[]);
+        let idx: Vec<usize> = (0..stamps.len()).collect();
+        let old = prev.and_then(|o| Some((o, o.stamps.as_deref()?))).filter(|(o, _)| o.ground == field.ground && o.cells == field.cells);
+        let dirty = match old {
+            Some((_, old_stamps)) => {
+                let shared = stamps.iter().zip(old_stamps).take_while(|(a, b)| a == b).count();
+                Dirty(Some(stamps[shared..].iter().chain(&old_stamps[shared..]).cloned().collect()))
+            }
+            None => Dirty(None),
+        };
+        field.root = field.build_node(field.origin, field.cells, &idx, old.map(|(o, _)| (&o.root, &dirty)));
+        Ok((field, dirty))
+    }
+
+    /// Everything a field is but its octree: the stamps, the air before any
+    /// op, the stock, the reasons it is incomplete. `raw_value` answers from
+    /// this alone, exactly and without a grid, which is all a reader of a
+    /// few hundred points needs (`rapid_findings`). With `fed_only` a rapid
+    /// stamps nothing. Beside it, each stamp's move index within its op.
+    fn assemble(
+        p: &Part,
+        emissions: &[gcode::OpEmission],
+        op_idx: usize,
+        through: Option<usize>,
+        cell: Option<f64>,
+        fed_only: bool,
+    ) -> Result<(VoxField, Vec<usize>), String> {
         let s = &p.stock;
         let (cells, cell_mm) = resolve_cells(s, cell)?;
         let tau = TAU_CELLS * cell_mm;
 
-        let (stamps, mut incomplete_reasons) = walk_emissions(p, emissions, op_idx, through);
+        let (stamps, moves_of, mut incomplete_reasons) = walk_emissions(p, emissions, op_idx, through, fed_only);
         let mut input_hash = input_hash(p, cell_mm, emissions, op_idx);
         if let Some(b) = through {
             fnv1a(&mut input_hash, &(b as u64 + 1).to_le_bytes());
@@ -929,7 +957,7 @@ impl VoxField {
             && prefix_air.iter().all(|c| c.z_hi >= s.z - PATH_EPS)
             && earlier_air.is_empty();
 
-        let mut field = VoxField {
+        let field = VoxField {
             origin: [s.x, s.y, s.z - s.h],
             cells,
             cell: cell_mm,
@@ -945,18 +973,7 @@ impl VoxField {
             upward_closed,
             incomplete_reasons,
         };
-        let stamps = field.stamps.as_deref().unwrap_or(&[]);
-        let idx: Vec<usize> = (0..stamps.len()).collect();
-        let old = prev.and_then(|o| Some((o, o.stamps.as_deref()?))).filter(|(o, _)| o.ground == field.ground && o.cells == field.cells);
-        let dirty = match old {
-            Some((_, old_stamps)) => {
-                let shared = stamps.iter().zip(old_stamps).take_while(|(a, b)| a == b).count();
-                Dirty(Some(stamps[shared..].iter().chain(&old_stamps[shared..]).cloned().collect()))
-            }
-            None => Dirty(None),
-        };
-        field.root = field.build_node(field.origin, field.cells, &idx, old.map(|(o, _)| (&o.root, &dirty)));
-        Ok((field, dirty))
+        Ok((field, moves_of))
     }
 
     /// The stock as material: the blank's signed distance, negative inside —
@@ -1832,13 +1849,18 @@ const BODY_AZIMUTH_SAMPLES: usize = 24;
 /// an op boundary (each op re-establishes X/Y before descending) — which is
 /// also why truncating the walk AT an op boundary is exact: the ops past the
 /// prefix contribute no modal state the prefix's stamps depend on.
+///
+/// Beside the stamps, each one's move index within its op. With `fed_only`
+/// the feed moves alone are stamped: a rapid does not cut.
 fn walk_emissions(
     p: &Part,
     emissions: &[gcode::OpEmission],
     op_idx: usize,
     through: Option<usize>,
-) -> (Vec<Stamp>, Vec<String>) {
+    fed_only: bool,
+) -> (Vec<Stamp>, Vec<usize>, Vec<String>) {
     let mut stamps: Vec<Stamp> = Vec::new();
+    let mut moves_of: Vec<usize> = Vec::new();
     let mut reasons: Vec<String> = Vec::new();
     let reject = |reasons: &mut Vec<String>, why: String| {
         if !reasons.contains(&why) {
@@ -1898,13 +1920,17 @@ fn walk_emissions(
         // because every op re-establishes its coordinates on entry (the
         // truncation argument above).
         let limit = partial.map_or(usize::MAX, |b| b + 1);
-        for line in gcode::resolved_moves(em).iter().take(limit) {
+        let mut last_move = 0;
+        for (move_idx, line) in gcode::resolved_moves(em).iter().enumerate().take(limit) {
+            // A stamp pushed by the move before this one is that move's.
+            moves_of.resize(stamps.len(), last_move);
+            last_move = move_idx;
             let before = m;
             let arc = gcode::arc_words(line);
             if !gcode::apply_move(line, &mut m) {
                 continue;
             }
-            if !stampable {
+            if !stampable || (fed_only && m.rapid) {
                 continue; // modal state still tracked above
             }
             let to = (m.x, m.y, m.z);
@@ -1984,8 +2010,9 @@ fn walk_emissions(
                 }
             }
         }
+        moves_of.resize(stamps.len(), last_move);
     }
-    (stamps, reasons)
+    (stamps, moves_of, reasons)
 }
 
 /// The resolution derivation, one home for build and load alike: cells per
@@ -2841,6 +2868,112 @@ pub fn body_foul_findings(p: &Part, emissions: &[gcode::OpEmission]) -> Vec<crat
     out
 }
 
+/// **The entry restriction's field voice** (ROADMAP item 10, slice B1):
+/// a rapid that carries the tool body through standing stock, read from
+/// the swept moves. `stock::check_moves` asks the declared model whether a
+/// rapid or an entry lands in material that outlives the op; this asks the
+/// path, so it still speaks where the declared model declines, and it is
+/// the voice that is left once a tool tilts and the declared model is gone.
+///
+/// Standing stock here is the blank, less the air it starts with, less
+/// what every FEED move before this rapid swept. A feed move cuts whatever
+/// it meets, so the path can never call a plunge wrong; that stays the
+/// declaration's question. A rapid cuts nothing, so stock in its way is a
+/// collision.
+///
+/// No voxel grid is built: the stamps' own distances are exact in sign, and
+/// only the few near a rapid are asked. The body is sampled as
+/// `body_clearance` samples it, at stations half a tool radius apart along
+/// the rapid, so a sliver thinner than that can pass. A rapid straight up
+/// is not asked: the tool already stood at its foot. A sample must be
+/// buried by more than `CHORD_TOL_MM`, so a rapid along the wall it just
+/// cut is quiet. Advisory, one finding per op, as every sampled probe is.
+pub fn rapid_findings(p: &Part, emissions: &[gcode::OpEmission]) -> Vec<crate::parse::Finding> {
+    let mut out = Vec::new();
+    let top = p.stock.z;
+    let slack = crate::CHORD_TOL_MM;
+    for em in emissions {
+        let k = em.op_idx;
+        let (Some(op), Some(tool)) = (p.operations.get(k), p.operations.get(k).and_then(|op| p.tools.get(&op.tool_num))) else { continue };
+        let sil = Silhouette::of(tool);
+        let moves = gcode::resolved_moves(em);
+        // Most ops rapid only above the stock: nothing to ask, nothing built.
+        let stations = rapid_stations(moves, top + sil.drop(), (tool.dia / 4.0).max(0.25));
+        if stations.is_empty() {
+            continue;
+        }
+        let Ok((field, moves_of)) = VoxField::assemble(p, emissions, k + 1, None, None, true) else { continue };
+        let subjects = crate::stock::subjects(p, op);
+        if !field.complete() {
+            let about = subjects.first().map_or(op.feature_name.clone(), |s| s.name.clone());
+            out.push(crate::parse::Finding::op(crate::parse::FindingFamily::Decline, k, &about, format!(
+                "rapid probe declined on '{}' ({} with T{}): the swept moves are incomplete — {} — so they over-state material, and a rapid read against them could be accused of crossing air. Fix the named reason to restore it",
+                about, crate::stock::op_word(op), op.tool_num, field.incomplete_reasons.join("; ")
+            )));
+            continue;
+        }
+        let stamps = field.stamps.as_deref().unwrap_or(&[]);
+        let r_max = sil.max_radius();
+        'op: for (i, [x, y, z]) in stations {
+            let tip = z - sil.drop();
+            // The feed moves before this rapid that can reach its column.
+            let (lo, hi) = ([x - r_max, y - r_max, tip], [x + r_max, y + r_max, top]);
+            let near: Vec<usize> = (0..stamps.len())
+                .filter(|&j| (stamps[j].op < k || moves_of[j] < i) && stamps[j].intersects(lo, hi, stamps[j].eps + slack))
+                .collect();
+            let buried = |px: f64, py: f64, pz: f64| field.raw_value(px, py, pz, &near) < -slack;
+            for a in 0..=BODY_HEIGHT_SAMPLES {
+                let h = (top - tip) * a as f64 / BODY_HEIGHT_SAMPLES as f64;
+                let (pz, r) = (tip + h, sil.radius_at(h));
+                let ring = (0..BODY_AZIMUTH_SAMPLES).map(|b| {
+                    let t = 2.0 * std::f64::consts::PI * b as f64 / BODY_AZIMUTH_SAMPLES as f64;
+                    (x + r * t.pcos(), y + r * t.psin())
+                });
+                if let Some((fx, fy)) = std::iter::once((x, y)).chain(ring).find(|&(px, py)| buried(px, py, pz)) {
+                    let about = crate::stock::subject_at(&subjects, op, x, y);
+                    out.push(crate::parse::Finding::op(crate::parse::FindingFamily::FieldBodyFoul, k, about, format!(
+                        "{} on '{}' with T{}: the rapid `{}` carries the tool through standing stock — its body {:.3}mm above the tip meets material at ({:.3}, {:.3}, {:.3}) that no feed move before it has cut, and a rapid does not cut. Raise the rapid above it, or cut that material first. (Read from the swept moves) — the tip at ({:.3}, {:.3}, {:.3})",
+                        crate::stock::op_word(op), about, op.tool_num, moves[i].trim(), h, fx, fy, pz, x, y, tip
+                    )).with_place([fx, fy, pz]).with_tip([x, y, tip], op.tool_num));
+                    break 'op; // one per op is the actionable message
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Where `rapid_findings` stands the tool: stations `step` apart along each
+/// rapid that is not straight up, kept where the tip is below the stock top
+/// (`below` is that height in emitted coordinates), with the move's index.
+/// An op states its position before it descends, so the walk starts from
+/// nothing, as `stock::check_moves` does.
+fn rapid_stations(moves: &[String], below: f64, step: f64) -> Vec<(usize, [f64; 3])> {
+    let mut m = Motion { rapid: true, x: None, y: None, z: None, f: None };
+    let mut out = Vec::new();
+    for (i, line) in moves.iter().enumerate() {
+        let before = m;
+        if !gcode::apply_move(line, &mut m) || !m.rapid {
+            continue;
+        }
+        let (Some(x), Some(y), Some(z)) = (m.x, m.y, m.z) else { continue };
+        let (fx, fy, fz) = (before.x.unwrap_or(x), before.y.unwrap_or(y), before.z.unwrap_or(z));
+        let (plan, rise) = (dist2d(fx, fy, x, y), z - fz);
+        if plan <= PATH_EPS && rise >= 0.0 {
+            continue;
+        }
+        let n = (plan.phypot(rise) / step).ceil().max(1.0) as usize;
+        for j in 1..=n {
+            let t = j as f64 / n as f64;
+            let q = [fx + (x - fx) * t, fy + (y - fy) * t, fz + rise * t];
+            if q[2] < below - PATH_EPS {
+                out.push((i, q));
+            }
+        }
+    }
+    out
+}
+
 /// "Did we forget material" — the `complete` flags' first consumer, and the
 /// place the two truths meet on purpose: the field is the SWEEP's truth, the
 /// declared model is the DECLARATION's, and *forgotten* material is exactly
@@ -3447,7 +3580,7 @@ mod tests {
         // Widens to r 5 at 4mm, then necks back to r 2: a T-slot's shape.
         let necked = vec![Pt { x: 0.0, y: 0.0 }, Pt { x: 5.0, y: 4.0 }, Pt { x: 2.0, y: 8.0 }];
         p.tools.get_mut(&5).unwrap().profile = Some(necked);
-        let (stamps, reasons) = walk_emissions(&p, &ems, 1, None);
+        let (stamps, _, reasons) = walk_emissions(&p, &ems, 1, None, false);
         assert!(stamps.is_empty(), "a necked tool must contribute no stamps");
         assert_eq!(reasons.len(), 1, "one reason, named: {reasons:?}");
         assert!(reasons[0].contains("narrows going up"), "got: {}", reasons[0]);
@@ -3456,7 +3589,7 @@ mod tests {
         // the same tool, monotone, stamps and completes.
         let flared = vec![Pt { x: 0.0, y: 0.0 }, Pt { x: 5.0, y: 4.0 }, Pt { x: 5.0, y: 8.0 }];
         p.tools.get_mut(&5).unwrap().profile = Some(flared);
-        let (stamps, reasons) = walk_emissions(&p, &ems, 1, None);
+        let (stamps, _, reasons) = walk_emissions(&p, &ems, 1, None, false);
         assert!(reasons.is_empty(), "a flaring profile is stampable: {reasons:?}");
         assert!(!stamps.is_empty(), "and it actually stamps");
     }
