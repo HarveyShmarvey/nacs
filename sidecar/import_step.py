@@ -1756,7 +1756,12 @@ def pocket_group(floor, floor_idx, faces, solid, emap, face_index, blank_side=0.
     def pushed_out(w, ept):
         cyl = BRepAdaptor_Surface(faces[w - 1].wrapped).Cylinder()
         loc, r = cyl.Axis().Location(), cyl.Radius()
-        k = (r + SILHOUETTE_PUSH) / r
+        # Past the BLANK, as `carried_out` goes: with an allowance the blank
+        # stands `blank_side` outside this circle, and an edge drawn just past
+        # the model's rim ends inside the stock -- where the rim is a boss to
+        # bring to size, a pocket that crosses its wall and stops short of
+        # the blank's edge, which the engine refuses as a straddle.
+        k = (r + blank_side + SILHOUETTE_PUSH) / r
         return [(loc.X() + (x - loc.X()) * k, loc.Y() + (y - loc.Y()) * k) for x, y in ept]
 
     # Walk the outer wire in connected order, collecting the 2D loop (check
