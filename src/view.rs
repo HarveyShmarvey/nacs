@@ -4740,7 +4740,7 @@ fn layer_help(l: Layer) -> &'static str {
         Layer::Tool => "the declared body at a problem's tip, at the block cursor's move, or at the selected op's deepest point",
         Layer::Annotations => "a cross or a line wherever a problem names a place",
         Layer::Engagement => "the immersion field over the selected floor — how much of the tool's circle is in material at each place its centre may be, before this op cuts: faint within the stepover, brighter above it, brightest past 90°",
-        Layer::Model => "the imported model, shaded (model.stl, written by the import beside report.json); with the Stock simulation on, the stock is coloured where it stands proud of the model or is cut into it",
+        Layer::Model => "the imported model, shaded (model.stl, written by the import beside report.json); with the Stock simulation on, the stock is coloured where it is proud of the model or cut into it",
     }
 }
 
