@@ -1122,6 +1122,13 @@ One page. What is built, what is next, and the debts we know about.
     golden did not move. Also ruled the same day: lines behind the stock
     stay dimmed by default, and a Play key and a playback speed wait.
 
+    Noted on the user's first use of slice B2 (2026-12-12), not built:
+    a legend for the stock's three colours, beside the layers' legend,
+    shown while the stock is measured against the model; and a way for
+    `nacs --against-model` to stop at an operation, since it reports the
+    finished program while the window measures at its cursor, and the two
+    then say different things without saying why.
+
     The machine (2026-12-11): a Haas VF-3 with a TRT210, a tilting rotary
     table, so both rotary axes carry the part and the tool stays vertical in
     the machine. Phases C and D are written for that one machine; which
